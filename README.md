@@ -17,7 +17,7 @@ Todo se hace con **tu propia sesión de Outlook**: cada persona sube sus activid
 2. Ábrelo. Si Windows muestra *"Windows protegió su PC"*, pulsa **Más información → Ejecutar de todas formas**. Esto pasa porque el instalador no está firmado digitalmente.
 3. Espera a que termine. El instalador:
    - copia la aplicación en `%LOCALAPPDATA%\Programs\PlanificadorOutlook`;
-   - instala **Python 3.12** solo para tu usuario, si no lo tienes (descargado de python.org, con su firma verificada);
+   - descarga un **Python 3.12 propio de la aplicación** (paquete oficial de la Python Software Foundation en nuget.org, con su firma verificada) y lo deja dentro de esa misma carpeta, sin ejecutar el instalador de Python;
    - instala las librerías `pywin32`, `flask` y `pywebview`;
    - crea los accesos directos **Planificador Outlook** en el escritorio y en el menú Inicio.
 4. Abre **Planificador Outlook**.
@@ -28,7 +28,7 @@ Necesitas internet durante la instalación.
 
 **Para actualizar**, ejecuta el instalador de la versión nueva. Tu catálogo, tus reglas, tus etiquetas aprendidas y tus respaldos se conservan.
 
-**Para desinstalar**, usa *menú Inicio → Planificador Outlook → Desinstalar Planificador Outlook*. El instalador no escribe en el registro de Windows ni cambia el PATH, para no chocar con los antivirus corporativos, así que la aplicación no aparece en *Aplicaciones instaladas*. Antes de borrar, te ofrece guardar tus datos en Documentos.
+**Para desinstalar**, usa *menú Inicio → Planificador Outlook → Desinstalar Planificador Outlook*. El instalador no escribe en el registro de Windows ni cambia el PATH, para no chocar con los antivirus corporativos, así que ni la aplicación ni su Python aparecen en *Aplicaciones instaladas*. El desinstalador borra también ese Python. Antes de borrar, te ofrece guardar tus datos en Documentos.
 
 ## Primer uso
 

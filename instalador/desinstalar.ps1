@@ -1,6 +1,7 @@
 ﻿<#
   Desinstala Planificador Outlook: quita los accesos directos
-  y la carpeta de la aplicación. Python y sus librerías se dejan (pueden usarlos otros programas).
+  y la carpeta de la aplicación, incluido su Python privado (carpeta python).
+  Un Python instalado aparte (por ejemplo, por la versión 1.0.3 o anteriores) no se toca.
   Antes pregunta si guardar tus datos (catálogo, etiquetas aprendidas, respaldos) en Documentos.
 #>
 $ErrorActionPreference = "Continue"
@@ -38,7 +39,7 @@ if (Test-Path $viejo) { Remove-Item $viejo -Recurse -Force -ErrorAction Silently
 Set-Location $env:TEMP
 # Solo se borra lo que instaló el paquete; la carpeta se quita únicamente si queda vacía
 # (por si se instaló con /destino: en una carpeta que tiene otras cosas)
-foreach ($n in @("planificador", "instalador", "time_capture.py", "festivos.py", "__pycache__")) {
+foreach ($n in @("planificador", "instalador", "python", "time_capture.py", "festivos.py", "__pycache__")) {
     $ruta = Join-Path $Destino $n
     if (Test-Path $ruta) { Remove-Item $ruta -Recurse -Force -ErrorAction SilentlyContinue }
 }

@@ -1,6 +1,8 @@
 ﻿<#
   Lo ejecuta el instalador (.exe) después de copiar la aplicación. No necesita administrador:
-    1. Python 3.12            (instalador oficial de python.org, "solo para mí", con verificación de firma)
+    1. Python 3.12 privado    (paquete oficial de la PSF en nuget.org, dentro de la carpeta de la app,
+                               con verificación de firma). No usa el instalador de Python, así que
+                               no aparece en "Aplicaciones instaladas" ni toca el registro.
     2. Librerías de Python    (pywin32, flask, pywebview)
     3. Accesos directos       (escritorio y menú Inicio)
     No escribe en el registro de Windows ni cambia el PATH (los antivirus corporativos lo bloquean);
@@ -13,13 +15,13 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Version       = "1.0.3"
+$Version       = "1.0.4"
 $Planificador  = Join-Path $Destino "planificador"
-$Programas     = Join-Path $env:LOCALAPPDATA "Programs"
 $Descargas     = Join-Path $env:TEMP "instalar_planificador_outlook"
 $PythonVersion = "3.12.10"
-$PythonExe     = Join-Path $Programas "Python\Python312\python.exe"
-$PythonwExe    = Join-Path $Programas "Python\Python312\pythonw.exe"
+$PythonDir     = Join-Path $Destino "python"   # Python propio de la app (se borra al desinstalar)
+$PythonExe     = Join-Path $PythonDir "python.exe"
+$PythonwExe    = Join-Path $PythonDir "pythonw.exe"
 $Librerias     = @("pywin32==312", "flask==3.1.3", "pywebview==6.2.1")
 $Icono         = Join-Path $Planificador "icono\icono.ico"
 
@@ -35,24 +37,38 @@ try {
     if (Test-Path $PythonExe) {
         Ok "Ya está instalado: $PythonExe"
     } else {
-        $instalador = Join-Path $Descargas "python-$PythonVersion-amd64.exe"
-        Write-Host "    Descargando desde python.org (unos 25 MB)..."
-        Invoke-WebRequest -UseBasicParsing "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-amd64.exe" -OutFile $instalador
-        $firma = Get-AuthenticodeSignature $instalador
-        if ($firma.Status -ne "Valid" -or $firma.SignerCertificate.Subject -notmatch "Python Software Foundation") {
-            throw "La firma del instalador de Python no es válida ($($firma.Status)). No se instala."
+        # Paquete oficial de la Python Software Foundation en nuget.org: es un .zip con Python completo.
+        # Se descomprime en la carpeta de la app; no ejecuta ningún instalador ni escribe en el registro.
+        $paquete = Join-Path $Descargas "python-$PythonVersion.zip"
+        $extraido = Join-Path $Descargas "python_extraido"
+        Write-Host "    Descargando Python desde nuget.org (unos 15 MB)..."
+        Invoke-WebRequest -UseBasicParsing "https://www.nuget.org/api/v2/package/python/$PythonVersion" -OutFile $paquete
+        if (Test-Path $extraido) { Remove-Item -Recurse -Force $extraido }
+        Expand-Archive $paquete -DestinationPath $extraido -Force
+        $tools = Join-Path $extraido "tools"
+        foreach ($exe in @("python.exe", "pythonw.exe")) {
+            $firma = Get-AuthenticodeSignature (Join-Path $tools $exe)
+            if ($firma.Status -ne "Valid" -or $firma.SignerCertificate.Subject -notmatch "Python Software Foundation") {
+                throw "La firma de $exe no es válida ($($firma.Status)). No se instala."
+            }
         }
         Ok "Firma verificada: Python Software Foundation"
-        Write-Host "    Instalando solo para este usuario..."
-        $p = Start-Process $instalador -Wait -PassThru -ArgumentList @(
-            "/quiet", "InstallAllUsers=0", "PrependPath=0", "Include_test=0", "Include_launcher=0", "Shortcuts=0")
-        if ($p.ExitCode -ne 0 -or -not (Test-Path $PythonExe)) { throw "La instalación de Python falló (código $($p.ExitCode))." }
-        Ok "Python instalado en $PythonExe"
+        if (Test-Path $PythonDir) { Remove-Item -Recurse -Force $PythonDir }
+        Move-Item $tools $PythonDir
+        if (-not (Test-Path $PythonExe)) { throw "No se pudo preparar Python en $PythonDir." }
+        Ok "Python listo en $PythonDir (sin registrarlo en Windows)"
     }
+    # pip viene con ensurepip; se activa si el paquete no lo trae listo
+    # (en PowerShell 5.1, redirigir el stderr de un programa con "Stop" lo convierte en error: se relaja aquí)
+    $ErrorActionPreference = "Continue"
+    & $PythonExe -m pip --version *> $null
+    if ($LASTEXITCODE -ne 0) { & $PythonExe -m ensurepip --default-pip *> $null }
+    $ErrorActionPreference = "Stop"
+    if ($LASTEXITCODE -ne 0) { throw "No se pudo preparar pip." }
 
     # ------------------------------------------------------------ 2. Librerías
     Paso "Librerías de Python: $($Librerias -join ', ')"
-    & $PythonExe -m pip install --upgrade --disable-pip-version-check --quiet @Librerias
+    & $PythonExe -m pip install --upgrade --disable-pip-version-check --no-warn-script-location --quiet @Librerias
     if ($LASTEXITCODE -ne 0) { throw "No se pudieron instalar las librerías de Python." }
     & $PythonExe -c "import win32com.client, flask, webview; print('    OK  pywin32, flask y pywebview cargan bien')"
     if ($LASTEXITCODE -ne 0) { throw "Las librerías se instalaron pero no cargan." }
