@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  DIAS, aMin, colorCategoria, conHora, diaSemana, hhmm, horaAMin, minimoDia, minutosProductivos, nuevoId,
+  DIAS, aMin, colorCategoria, ocupaEspacio, conHora, diaSemana, hhmm, horaAMin, minimoDia, minutosProductivos, nuevoId,
   rellenarPendientes,
 } from "./util.js";
 import Editor from "./Editor.jsx";
@@ -50,7 +50,7 @@ function carriles(items) {
 
 function ocupaciones(dia) {
   return [
-    ...dia.citas.filter((c) => (c.tipo === "reunion" || c.tipo === "propia") && c.accion !== "borrar"),
+    ...dia.citas.filter(ocupaEspacio),
     ...dia.bloques,
   ].map((x) => [aMin(x.inicio), aMin(x.fin)]);
 }
@@ -185,7 +185,7 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
           const ancho = 84 / cp.total;
           return { left: `${16 + k * ancho}%`, width: `${ancho - 0.5}%` };
         };
-        const fijas = dia.citas.filter((c) => (c.tipo === "reunion" || c.tipo === "propia") && c.accion !== "borrar");
+        const fijas = dia.citas.filter(ocupaEspacio);
         const [ji, jf] = dia.jornada.map(horaAMin);
 
         return (
@@ -208,19 +208,24 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
                 const cat = c.categoria_nueva ?? c.categoria;
                 const color = colorCategoria(categorias, cat);
                 const clase = c.accion === "borrar" ? "borrar" : c.tipo === "reunion_pendiente" ? "pendiente" : c.tipo;
+                const esReunion = c.tipo === "reunion" || c.tipo === "reunion_pendiente";
+                const quien = c.tipo === "reunion_pendiente" ? "Reunión sin aceptar" : "Reunión";
                 return (
                   <div
                     key={c.id}
                     className={`cita ${clase}`}
-                    title={`${c.titulo}\n${c.inicio.slice(11)}–${c.fin.slice(11)}${cat ? `\n${cat}` : ""}`}
+                    title={`${esReunion ? `👥 ${quien}${c.organizador ? ` · organiza: ${c.organizador}` : ""}\n` : ""}`
+                      + `${c.titulo}\n${c.inicio.slice(11)}–${c.fin.slice(11)}${cat ? `\n${cat}` : ""}`}
                     style={{
                       top: y(aMin(c.inicio)),
                       height: Math.max(14, y(aMin(c.fin)) - y(aMin(c.inicio)) - 2),
                       ...posicion(c),
-                      ...(clase === "reunion" ? { borderLeftColor: color.fondo } : {}),
+                      // Barra con el color de la etiqueta; sin etiqueta se queda el azul de reunión
+                      ...(clase === "reunion" && cat && color.fondo !== "#E8EBF0" ? { borderLeftColor: color.fondo } : {}),
                     }}
                     onClick={() => setEditando({ fecha: dia.fecha, tipo: "cita", id: c.id })}
                   >
+                    {esReunion && clase !== "borrar" && <span className="icono-reunion" aria-label={quien}>👥</span>}
                     <span className="hora-cita">{c.inicio.slice(11)}</span> {c.titulo}
                   </div>
                 );
@@ -305,9 +310,11 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
                   setEditando({ fecha: dia.fecha, tipo: "bloque", id });
                 }}
               >{conTexto ? "+ Bloque" : "+"}</button>
-              <button className="icono" onClick={() => replanificar(dia)} title="Proponer de nuevo los bloques de este día">
-                {conTexto ? "↻ Proponer" : "↻"}
-              </button>
+              {!dia.festivo && (
+                <button className="icono" onClick={() => replanificar(dia)} title="Proponer de nuevo los bloques de este día">
+                  {conTexto ? "↻ Proponer" : "↻"}
+                </button>
+              )}
               <button className="icono" onClick={() => cambiarDia(dia.fecha, () => ({ bloques: [] }))} title="Vaciar: quitar todos los bloques propuestos del día">
                 {conTexto ? "Vaciar" : "✕"}
               </button>

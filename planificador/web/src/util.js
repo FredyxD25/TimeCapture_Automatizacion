@@ -69,13 +69,18 @@ export function minutosProductivos(dia) {
   return total;
 }
 
+// Ocupa su espacio todo lo que se conserva en el calendario: reuniones aceptadas, citas propias y
+// también las genéricas ("Actividad N") o el almuerzo que el usuario decidió no borrar
+export const ocupaEspacio = (c) =>
+  ["reunion", "propia", "generica", "almuerzo"].includes(c.tipo) && c.accion !== "borrar";
+
 export const minimoDia = (fecha) => (diaSemana(fecha) === 4 ? 480 : 510); // vie 8 h, L-J 8.5 h
 
 // Huecos libres de la jornada (minutos) que no ocupan reuniones/citas que se mantienen ni bloques
 export function huecosLibres(dia) {
   const [ji, jf] = dia.jornada.map(horaAMin);
   const ocupados = [
-    ...dia.citas.filter((c) => (c.tipo === "reunion" || c.tipo === "propia") && c.accion !== "borrar"),
+    ...dia.citas.filter(ocupaEspacio),
     ...dia.bloques,
   ]
     .map((x) => [aMin(x.inicio), aMin(x.fin)])

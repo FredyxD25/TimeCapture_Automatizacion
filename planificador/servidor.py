@@ -12,6 +12,7 @@ Uso:
     python servidor.py           # abre http://127.0.0.1:5173 ... o la interfaz compilada en :5000
 """
 
+import calendar
 import json
 import os
 import re
@@ -211,16 +212,23 @@ def planificar_dia(dia, citas_dia, catalogo, periodicas=None):
     j_ini = datetime.combine(dia, HORARIO[dia.weekday()][0])
     j_fin = datetime.combine(dia, HORARIO[dia.weekday()][1])
 
-    fijas = [c for c in citas_dia if c["tipo"] in ("reunion", "propia") and c.get("accion") != "borrar"]
-    ocupados = [(datetime.fromisoformat(c["inicio"]), datetime.fromisoformat(c["fin"])) for c in fijas]
+    # Ocupa su espacio todo lo que se conserva: reuniones, citas propias y también las genéricas
+    # ("Actividad N") o el almuerzo que el usuario decidió no borrar
+    conservadas = [c for c in citas_dia if c["tipo"] in ("reunion", "propia", "generica", "almuerzo")
+                   and c.get("accion") != "borrar"]
+    fijas = [c for c in conservadas if c["tipo"] != "almuerzo"]
+    ocupados = [(datetime.fromisoformat(c["inicio"]), datetime.fromisoformat(c["fin"])) for c in conservadas]
 
-    (a_ini, a_fin), cruce_almuerzo = ubicar_almuerzo(dia, ocupados)
-    bloques = [{
-        "titulo": ALMUERZO_TITULO, "categoria": ALMUERZO_CATEGORIA,
-        "inicio": a_ini.isoformat(timespec="minutes"), "fin": a_fin.isoformat(timespec="minutes"),
-        "almuerzo": True,
-    }]
-    avisos = ["El almuerzo se cruza con una reunión"] if cruce_almuerzo else []
+    if any(c["tipo"] == "almuerzo" for c in conservadas):
+        bloques, avisos = [], []  # ya hay almuerzo en el calendario: no se propone otro
+    else:
+        (a_ini, a_fin), cruce_almuerzo = ubicar_almuerzo(dia, ocupados)
+        bloques = [{
+            "titulo": ALMUERZO_TITULO, "categoria": ALMUERZO_CATEGORIA,
+            "inicio": a_ini.isoformat(timespec="minutes"), "fin": a_fin.isoformat(timespec="minutes"),
+            "almuerzo": True,
+        }]
+        avisos = ["El almuerzo se cruza con una reunión"] if cruce_almuerzo else []
 
     # Primero va una vez cada periódica asignada a este día (urgentes primero) y cada semanal del día,
     # en el primer hueco donde quepa completa. Si sobra tiempo, se repiten las semanales para completar
@@ -236,7 +244,7 @@ def planificar_dia(dia, citas_dia, catalogo, periodicas=None):
     cola = periodicas + semanales
     relleno = semanales or [t for t in semanales_catalogo if nueva(t)]
     minimo = timedelta(minutes=BLOQUE_MIN)
-    huecos = [[redondear(a), b] for a, b in restar([(j_ini, j_fin)], ocupados + [(a_ini, a_fin)])]
+    huecos = [[redondear(a), b] for a, b in restar([(j_ini, j_fin)], ocupados + [(datetime.fromisoformat(b["inicio"]), datetime.fromisoformat(b["fin"])) for b in bloques])]
     huecos = [h for h in huecos if h[1] - h[0] >= minimo]
 
     def agregar(tarea, ini, fin):
@@ -335,7 +343,9 @@ def dias_posibles(tarea, desde, hasta):
         if es_habil(d):
             if f == "quincenal" or (f == "mensual" and tarea.get("dia_mes")):
                 objetivos = tarea.get("dias_mes") or [tarea.get("dia_mes")]
-                if any(habil_desde(d.replace(day=int(n))) == d for n in objetivos if n):
+                # Un día 29–31 en un mes más corto se toma como el último día del mes
+                ultimo = calendar.monthrange(d.year, d.month)[1]
+                if any(habil_desde(d.replace(day=min(int(n), ultimo))) == d for n in objetivos if n):
                     posibles.append(d)
             elif f == "mensual" and tarea.get("habiles"):
                 a, b = tarea["habiles"]
@@ -520,7 +530,9 @@ def replanificar():
     """Vuelve a proponer bloques para un día con las citas que llegan (respeta lo que el usuario marcó)."""
     dia_info = request.get_json()
     d = date.fromisoformat(dia_info["fecha"])
-    citas = [c for c in dia_info["citas"] if c.get("accion") != "borrar"]
+    if d in FESTIVOS:
+        return jsonify({"bloques": [], "avisos": ["Festivo: no se proponen actividades"], "pendientes": []})
+    citas =[c for c in dia_info["citas"] if c.get("accion") != "borrar"]
     catalogo = leer_catalogo()
     ids = set(dia_info.get("periodicas") or [])
     bloques, avisos, pendientes = planificar_dia(d, citas, catalogo, [t for t in catalogo if t.get("id") in ids])
@@ -537,10 +549,34 @@ def aplicar():
     """Escribe en Outlook: borra lo marcado, crea los bloques y categoriza reuniones.
     Antes guarda un respaldo de lo que va a borrar."""
     dias = request.get_json()
+    # Antes de tocar Outlook: todas las horas de los bloques deben ser válidas (si no, se borraría sin crear)
+    malos = []
+    for dia in dias:
+        for b in dia["bloques"]:
+            try:
+                if datetime.fromisoformat(b["fin"]) <= datetime.fromisoformat(b["inicio"]):
+                    malos.append(b["titulo"])
+            except (ValueError, KeyError, TypeError):
+                malos.append(b.get("titulo") or "(sin título)")
+    if malos:
+        return jsonify({"error": "Revisa la hora de inicio/fin de: " + ", ".join(malos[:5])
+                                 + ". No se cambió nada en Outlook."}), 400
     RESPALDOS.mkdir(exist_ok=True)
     resultado = {"creados": 0, "borrados": 0, "categorizados": 0, "errores": []}
     respaldo = []
     series_categorizadas = set()
+    try:
+        _aplicar_en_outlook(dias, resultado, respaldo, series_categorizadas)
+    finally:
+        # El respaldo se escribe aunque algo falle a mitad de camino
+        if respaldo:
+            archivo = RESPALDOS / f"borrados_{datetime.now():%Y%m%d_%H%M%S}.json"
+            archivo.write_text(json.dumps(respaldo, ensure_ascii=False, indent=2), encoding="utf-8")
+            resultado["respaldo"] = str(archivo)
+    return _terminar_aplicar(dias, resultado)
+
+
+def _aplicar_en_outlook(dias, resultado, respaldo, series_categorizadas):
     with bloqueo:
         app_ol, ns = outlook()
         for dia in dias:
@@ -548,8 +584,8 @@ def aplicar():
                 try:
                     if c.get("accion") == "borrar":
                         item = item_por_id(ns, c["id"])
-                        respaldo.append({k: c[k] for k in ("titulo", "inicio", "fin", "categoria", "tipo")})
                         item.Delete()
+                        respaldo.append({k: c[k] for k in ("titulo", "inicio", "fin", "categoria", "tipo")})
                         resultado["borrados"] += 1
                     elif c.get("categoria_nueva") is not None and c["categoria_nueva"] != c.get("categoria"):
                         serie = c["id"].split("|", 1)[0]
@@ -558,8 +594,8 @@ def aplicar():
                         if poner_categoria(ns, c["id"], c["categoria_nueva"]):
                             series_categorizadas.add(serie)
                         resultado["categorizados"] += 1
-                except pywintypes.com_error as e:
-                    resultado["errores"].append(f"{c['titulo']} ({c['inicio']}): {e.strerror}")
+                except Exception as e:  # un elemento que falla no detiene el resto
+                    resultado["errores"].append(f"{c['titulo']} ({c['inicio']}): {getattr(e, 'strerror', None) or e}")
             for b in dia["bloques"]:
                 try:
                     cita = app_ol.CreateItem(OL_APPOINTMENT_ITEM)
@@ -571,12 +607,11 @@ def aplicar():
                     cita.ReminderSet = False
                     cita.Save()
                     resultado["creados"] += 1
-                except pywintypes.com_error as e:
-                    resultado["errores"].append(f"{b['titulo']} ({b['inicio']}): {e.strerror}")
-    if respaldo:
-        archivo = RESPALDOS / f"borrados_{datetime.now():%Y%m%d_%H%M%S}.json"
-        archivo.write_text(json.dumps(respaldo, ensure_ascii=False, indent=2), encoding="utf-8")
-        resultado["respaldo"] = str(archivo)
+                except Exception as e:
+                    resultado["errores"].append(f"{b['titulo']} ({b['inicio']}): {getattr(e, 'strerror', None) or e}")
+
+
+def _terminar_aplicar(dias, resultado):
     # Aprendizaje de etiquetas: bloques creados con categoría y reuniones/citas a las que se les cambió
     etiquetas.aprender_varias(
         [(b["titulo"], b.get("categoria")) for dia in dias for b in dia["bloques"] if not b.get("almuerzo")]

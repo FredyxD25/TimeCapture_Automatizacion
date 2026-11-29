@@ -7,6 +7,13 @@ $ErrorActionPreference = "Continue"
 $Destino = Split-Path -Parent $PSScriptRoot
 $Planificador = Join-Path $Destino "planificador"
 
+# Protección: nunca desinstalar desde la carpeta del código fuente (tiene .git o el código de la interfaz)
+if ((Test-Path (Join-Path $Destino ".git")) -or (Test-Path (Join-Path $Planificador "web\src"))) {
+    Write-Host "Esta es la carpeta del código fuente, no una instalación. No se borra nada." -ForegroundColor Yellow
+    Read-Host "Presiona Enter para cerrar"
+    exit 1
+}
+
 Write-Host "Desinstalar Planificador Outlook (por FredyxD25)" -ForegroundColor White
 Write-Host "Carpeta: $Destino"
 Write-Host ""
@@ -29,8 +36,16 @@ $viejo = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Planificador
 if (Test-Path $viejo) { Remove-Item $viejo -Recurse -Force -ErrorAction SilentlyContinue }
 
 Set-Location $env:TEMP
-Remove-Item $Destino -Recurse -Force -ErrorAction SilentlyContinue
-if (Test-Path $Destino) {
+# Solo se borra lo que instaló el paquete; la carpeta se quita únicamente si queda vacía
+# (por si se instaló con /destino: en una carpeta que tiene otras cosas)
+foreach ($n in @("planificador", "instalador", "time_capture.py", "festivos.py", "__pycache__")) {
+    $ruta = Join-Path $Destino $n
+    if (Test-Path $ruta) { Remove-Item $ruta -Recurse -Force -ErrorAction SilentlyContinue }
+}
+if ((Test-Path $Destino) -and -not (Get-ChildItem $Destino -Force -ErrorAction SilentlyContinue)) {
+    Remove-Item $Destino -Force -ErrorAction SilentlyContinue
+}
+if (Test-Path (Join-Path $Destino "planificador")) {
     Write-Host "No se pudo borrar toda la carpeta (¿la aplicación está abierta?). Ciérrala y borra: $Destino" -ForegroundColor Yellow
 } else {
     Write-Host "Planificador Outlook se desinstaló." -ForegroundColor Green

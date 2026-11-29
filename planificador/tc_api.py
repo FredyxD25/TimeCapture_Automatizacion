@@ -5,6 +5,7 @@ verificación del rango, 8 h por día, subida con confirmación y corrección de
 
 import json
 import re
+import socket
 import sys
 import threading
 import urllib.error
@@ -81,7 +82,8 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
     def poner_etiqueta():
         """Cambia la categoría de la cita en Outlook; se usará al subir a Time Capture."""
         datos = request.get_json()
-        cita = _estado["actividades"].get(datos["clave"])
+        actividades = _estado["actividades"]  # copia local: una verificación en paralelo no la cambia
+        cita = actividades.get(datos["clave"])
         if cita is None:
             return jsonify({"error": "Vuelve a verificar el rango"}), 409
         categoria = datos.get("categoria") or ""
@@ -96,9 +98,9 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
 
         etiquetas.aprender(cita.Subject, categoria)  # para sugerirla la próxima vez (igual o parecida)
         # En una serie, todas sus repeticiones cargadas quedan con la misma etiqueta
-        afectadas = [k for k, c in _estado["actividades"].items() if c.EntryID == cita.EntryID] if serie else [datos["clave"]]
+        afectadas = [k for k, c in actividades.items() if c.EntryID == cita.EntryID] if serie else [datos["clave"]]
         for k in afectadas:
-            _estado["actividades"][k].Categories = categoria
+            actividades[k].Categories = categoria
         d = tc.datos_cita(cita, _estado["mi_correo"])
         return jsonify({
             "etiquetas": [x["displayName"] for x in json.loads(d["categories"])],
@@ -138,10 +140,18 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
             etiquetas.cargar_historial(ns)
         cat = catalogos()
         catalogo_tareas = leer_catalogo()
-        _estado["mi_correo"] = mi_correo
-        _estado["actividades"] = {}
+        # Se arma un diccionario nuevo y se publica al final: una subida en curso sigue usando el anterior
+        actividades = {}
 
         datos_citas = [tc.datos_cita(c, mi_correo) for c in citas]
+        # Clave única: dos citas con el mismo día, horario y título (p. ej. una reunión recibida y una
+        # cita propia) son registros distintos en Time Capture y no deben pisarse
+        claves = []
+        for d in datos_citas:
+            k, n = clave_de(d), 2
+            while k in claves:
+                k, n = f"{clave_de(d)}|{n}", n + 1
+            claves.append(k)
 
         # Cruces igual que en el Planificador: las reuniones sin aceptar no bloquean ni cuentan
         aceptadas_idx = [i for i, c in enumerate(citas) if not tc.sin_aceptar(c)]
@@ -156,7 +166,7 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
                 minutos = int((min(a.End, b.End) - max(a.Start, b.Start)).total_seconds() // 60)
                 cruces[i].append(b.Subject)
                 cruces_detalle[i].append({
-                    "clave": clave_de(datos_citas[j]),  # para saber si esa otra también se va a subir
+                    "clave": claves[j],  # para saber si esa otra también se va a subir
                     "titulo": b.Subject, "inicio": f"{b.Start:%H:%M}", "fin": f"{b.End:%H:%M}",
                     "minutos": minutos, "reunion": tc.es_asistente(b),
                 })
@@ -171,12 +181,17 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
         # Las consultas a Time Capture son independientes: en paralelo tardan segundos en vez de minutos
         with ThreadPoolExecutor(max_workers=8) as pool:
             existentes = list(pool.map(consultar, zip(citas, datos_citas)))
+        # Si no se pudo consultar ninguna, no se puede saber qué está registrado: mejor fallar que mostrar todo "pendiente"
+        if existentes and all(err for _, err in existentes):
+            return jsonify({"error": f"No se pudo consultar Time Capture: {existentes[0][1]}"}), 502
 
         filas = []
         for i, cita in enumerate(citas):
+            if tc.no_subir(cita):
+                continue  # el almuerzo se queda en el calendario, no se sube a Time Capture
             d = datos_citas[i]
-            clave = clave_de(d)
-            _estado["actividades"][clave] = cita
+            clave = claves[i]
+            actividades[clave] = cita
             asistente = tc.es_asistente(cita)
             ex, error = existentes[i]
             etiquetas_ = [x["displayName"] for x in json.loads(d["categories"])]
@@ -208,7 +223,10 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
                 "invalida": d["_fin"] <= d["_inicio"],
                 "generica": bool(GENERICA.match(d["title"])),
                 "error": error,
+                "festivo": date.fromisoformat(d["start_date"]) in tc.FESTIVOS,
             })
+        _estado["mi_correo"] = mi_correo
+        _estado["actividades"] = actividades
 
         dias = []
         aceptadas = [c for c in citas if not tc.sin_aceptar(c)]
@@ -229,15 +247,16 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
         simular = bool(datos.get("simular"))
         cat = catalogos()
         mi_correo = _estado["mi_correo"]
+        actividades = _estado["actividades"]  # copia local: una verificación en paralelo no la cambia
         if not simular:
-            asegurar_asistentes([_estado["actividades"].get(i["clave"]) for i in datos["items"]])
+            asegurar_asistentes([actividades.get(i["clave"]) for i in datos["items"]])
         # Precarga los procesos de cada gerencia para validar sin consultas repetidas
         for g in {i["clasificacion"].get("gerencia") for i in datos["items"]}:
             if cat.id_gerencia(g) is not None:
                 cat.procesos(g)
 
         def procesar(item):
-            cita = _estado["actividades"].get(item["clave"])
+            cita = actividades.get(item["clave"])
             if cita is None:
                 return {"clave": item["clave"], "ok": False, "detalle": "vuelve a verificar el rango"}
             d = tc.datos_cita(cita, mi_correo)
@@ -267,7 +286,7 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
             subidas = {r["clave"] for r in resultados if r["ok"]}
             etiquetas.aprender_varias([
                 (c.Subject, (c.Categories or "").replace(";", ",").split(",")[0])
-                for k, c in _estado["actividades"].items() if k in subidas
+                for k, c in actividades.items() if k in subidas
             ])
         return jsonify(resultados)
 
@@ -277,9 +296,10 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
         existan y guarda un respaldo con sus datos en planificador/respaldos."""
         datos = request.get_json()
         mi_correo = _estado["mi_correo"]
+        actividades = _estado["actividades"]  # copia local: una verificación en paralelo no la cambia
         resultados, respaldo = [], []
         for clave in datos["claves"]:
-            cita = _estado["actividades"].get(clave)
+            cita = actividades.get(clave)
             if cita is None:
                 resultados.append({"clave": clave, "ok": False, "detalle": "vuelve a revisar el rango"})
                 continue
@@ -315,10 +335,11 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
         cat = catalogos()
         mi_correo = _estado["mi_correo"]
         resultados = []
+        actividades = _estado["actividades"]  # copia local: una verificación en paralelo no la cambia
         if not simular:
-            asegurar_asistentes([_estado["actividades"].get(k) for k in datos["claves"]])
+            asegurar_asistentes([actividades.get(k) for k in datos["claves"]])
         for clave in datos["claves"]:
-            cita = _estado["actividades"].get(clave)
+            cita = actividades.get(clave)
             if cita is None:
                 resultados.append({"clave": clave, "ok": False, "detalle": "vuelve a verificar el rango"})
                 continue
@@ -343,5 +364,15 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
             resultados.append({"clave": clave, "ok": ok,
                                "detalle": f"etiqueta guardada: {guardadas}" if ok else f"el servidor guardó '{guardadas}'"})
         return jsonify(resultados)
+
+    # Si no hay red/VPN no se resuelve tc.eficacia.com.co: mensaje claro en vez de "error interno del servidor"
+    def sin_conexion_tc(e):
+        if isinstance(e, urllib.error.HTTPError):  # sí hubo conexión: el servidor respondió con error
+            return jsonify({"error": f"Time Capture respondió con un error (HTTP {e.code}). "
+                                     "Intenta de nuevo en unos minutos."}), 502
+        return jsonify({"error": "No se pudo conectar con Time Capture. Conéctate a la red de "
+                                 "Eficacia o a la VPN y vuelve a intentar."}), 503
+    app.register_error_handler(urllib.error.URLError, sin_conexion_tc)
+    app.register_error_handler(socket.gaierror, sin_conexion_tc)
 
     app.register_blueprint(bp)

@@ -226,8 +226,8 @@ export default function App() {
 function Leyenda() {
   return (
     <div className="leyenda">
-      <span><i className="m m-reunion" /> Reunión aceptada (fija)</span>
-      <span><i className="m m-pendiente" /> Reunión sin aceptar (no bloquea)</span>
+      <span><i className="m m-reunion" /> 👥 Reunión aceptada (fija)</span>
+      <span><i className="m m-pendiente" /> 👥 Reunión sin aceptar (no bloquea)</span>
       <span><i className="m m-propia" /> Cita propia existente</span>
       <span><i className="m m-borrar" /> Se reemplazará</span>
       <span><i className="m m-bloque" /> Bloque propuesto (editable)</span>

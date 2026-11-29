@@ -30,12 +30,17 @@ export default function TimeCapture({ desde, setDesde, hasta, setHasta, restable
   const [tipo, setTipo] = useState("todos");     // todos | propias | reuniones
   const [etiqueta, setEtiqueta] = useState("");
 
-  useEffect(() => {
-    api.categorias().then(setCategorias).catch(() => {});
+  const cargarCatalogos = () => {
+    setError("");
     api.tcCatalogos()
       .then((c) => { setCatalogos(c); setPorDefecto(c.defaults); })
-      .catch((e) => setError(`No se pudieron cargar las listas de Time Capture: ${e.message}`));
-  }, []);
+      .catch((e) => setError(e.message));
+  };
+
+  useEffect(() => {
+    api.categorias().then(setCategorias).catch(() => {});
+    cargarCatalogos();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const diasMap = useMemo(() => Object.fromEntries((datos?.dias || []).map((d) => [d.fecha, d])), [datos]);
 
@@ -55,7 +60,8 @@ export default function TimeCapture({ desde, setDesde, hasta, setHasta, restable
         c[f.clave] = f.registro || { ...porDefecto };
         // Tampoco se preselecciona si ese horario ya está ocupado por una actividad subida
         const ocupadoPorSubida = (f.cruces_detalle || []).some((x) => yaSubidas.has(x.clave));
-        if (!f.registrada && !f.generica && !f.invalida && !f.sin_aceptar && !festivos.has(f.fecha)
+        // Si la consulta falló no se sabe si ya está registrada: subirla podría pisar el registro existente
+        if (!f.registrada && !f.error && !f.generica && !f.invalida && !f.sin_aceptar && !f.festivo && !festivos.has(f.fecha)
             && !ocupadoPorSubida && diaOk[f.fecha] !== false) {
           sel.add(f.clave);
         }
@@ -102,6 +108,8 @@ export default function TimeCapture({ desde, setDesde, hasta, setHasta, restable
           !afectadas.has(f.clave) ? f : {
             ...f,
             etiquetas: r.etiquetas,
+            // Elegir "Sin etiqueta" descarta la sugerida: si no, se volvería a mostrar y se aplicaría al subir
+            sugerida: categoria ? f.sugerida : null,
             etiqueta_vacia: f.registrada && r.etiquetas.length > 0 && !r.etiquetas.every((n) => (f.etiquetas_tc || "").includes(n)),
           }),
       }));
@@ -168,6 +176,12 @@ export default function TimeCapture({ desde, setDesde, hasta, setHasta, restable
   // Vuelve a verificar para mostrar el estado real, conservando los resultados
   async function refrescarEstados(r) {
     const v = await api.tcVerificar(desde, hasta);
+    // Las filas nuevas (otro rango o citas nuevas) también necesitan clasificación, o la tabla se rompe
+    setClasif((prev) => {
+      const c = { ...prev };
+      for (const f of v.filas) if (!c[f.clave]) c[f.clave] = f.registro || { ...porDefecto };
+      return c;
+    });
     setDatos(v);
     setSeleccion(new Set());
     setResultados((prev) => ({ ...prev, ...Object.fromEntries(r.map((x) => [x.clave, x])) }));
@@ -179,7 +193,18 @@ export default function TimeCapture({ desde, setDesde, hasta, setHasta, restable
   }, [resultados]);
   const tituloDe = (clave) => filas.find((f) => f.clave === clave)?.titulo || clave.split("|")[2];
 
-  if (!catalogos) return <section className="tc">{error ? <div className="alerta">{error}</div> : <p className="vacio">Cargando listas de Time Capture…</p>}</section>;
+  if (!catalogos) return (
+    <section className="tc">
+      {error ? (
+        <div className="alerta">
+          {error}
+          <div style={{ marginTop: 8 }}>
+            <button onClick={cargarCatalogos}>↻ Reintentar</button>
+          </div>
+        </div>
+      ) : <p className="vacio">Cargando listas de Time Capture…</p>}
+    </section>
+  );
 
   return (
     <section className="tc">
@@ -289,7 +314,7 @@ export default function TimeCapture({ desde, setDesde, hasta, setHasta, restable
                         {!f.suma_horas && <span className="marca">No suma horas</span>}
                         {f.invalida && <span className="marca roja">Duración inválida</span>}
                         {dia && dia.laborable && !dia.cumple && <span className="marca roja">Día con menos de {catalogos.horas_minimas} h</span>}
-                        {dia?.festivo && <span className="marca roja">Festivo</span>}
+                        {(f.festivo || dia?.festivo) && <span className="marca roja">Festivo</span>}
                       </div>
                     </td>
                     <td className="cruces">
@@ -338,6 +363,8 @@ export default function TimeCapture({ desde, setDesde, hasta, setHasta, restable
                         <span className={r.ok ? "ok" : "falta"} title={r.detalle}>{r.ok ? "✓" : "✗"} {r.simulado ? "Simulada" : r.ok ? "Subida" : "No subió"}</span>
                       ) : f.registrada ? (
                         <span className="ok">Registrada{f.etiqueta_vacia ? <span className="falta"> · etiqueta vacía</span> : ""}</span>
+                      ) : f.error ? (
+                        <span className="falta" title={f.error}>⚠ No se pudo consultar · verifica de nuevo</span>
                       ) : (
                         <span className="suave">Pendiente</span>
                       )}

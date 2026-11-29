@@ -14,7 +14,12 @@ export default function Aplicar({ dias, cerrar, alTerminar }) {
     minutos: minutosProductivos(d),
     festivo: d.festivo,
   }));
-  const invalidos = dias.flatMap((d) => d.bloques.filter((b) => !b.titulo.trim() || b.fin <= b.inicio).map((b) => ({ fecha: d.fecha, b })));
+  // Hora completa "AAAA-MM-DDTHH:MM" (si se borra parte del campo de hora queda "AAAA-MM-DDT" y no es válida)
+  const horaValida = (iso) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso || "");
+  const invalidos = dias.flatMap((d) => d.bloques.filter((b) => !b.titulo.trim() || !horaValida(b.inicio) || !horaValida(b.fin)
+    || b.fin <= b.inicio).map((b) => ({ fecha: d.fecha, b })));
+  // Tras escribir en Outlook, cerrar siempre recarga: si no, volver a aplicar duplicaría todo
+  const salir = () => { cerrar(); if (resultado) alTerminar(); };
   const totales = resumen.reduce((t, r) => ({
     borrar: t.borrar + r.borrar.length, crear: t.crear + r.crear.length, categorizar: t.categorizar + r.categorizar.length,
   }), { borrar: 0, crear: 0, categorizar: 0 });
@@ -40,7 +45,7 @@ export default function Aplicar({ dias, cerrar, alTerminar }) {
       <div className="panel ancho">
         <div className="panel-cabecera">
           <h3>{resultado ? "Resultado" : "Aplicar a Outlook"}</h3>
-          <button className="cerrar" onClick={cerrar} aria-label="Cerrar">×</button>
+          {!enviando && <button className="cerrar" onClick={salir} aria-label="Cerrar">×</button>}
         </div>
 
         {!resultado && (

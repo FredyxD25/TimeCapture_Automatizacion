@@ -66,6 +66,8 @@ EXCLUIR_CATEGORIAS = []
 HORAS_MINIMAS_DIA = 8
 NO_SUMAN_ASUNTOS = ["almuerzo"]
 NO_SUMAN_CATEGORIAS = ["no productivo"]
+# El almuerzo se deja en el calendario, pero NO se sube a Time Capture.
+NO_SUBIR_ASUNTOS = ["almuerzo"]
 
 # Festivos de Colombia (no se exigen 8 h): se calculan para cualquier año en festivos.py
 from festivos import FESTIVOS  # noqa: E402
@@ -90,8 +92,12 @@ PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001E"
 # --------------------------------------------------------------------------- API
 
 def api_get(ruta):
-    with urllib.request.urlopen(f"{API_BASE}{ruta}", timeout=30) as r:
-        return json.loads(r.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(f"{API_BASE}{ruta}", timeout=30) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        # HTTPError es subclase de URLError: se convierte para no confundirlo con "sin conexión/VPN"
+        raise RuntimeError(f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:200]}") from e
 
 
 def api_post(ruta, datos):
@@ -656,6 +662,11 @@ def suma_horas(cita):
     return not any(c in NO_SUMAN_CATEGORIAS for c in cats)
 
 
+def no_subir(cita):
+    """¿Se deja en el calendario pero no se sube a Time Capture? (el almuerzo)."""
+    return (cita.Subject or "").strip().lower().startswith(tuple(NO_SUBIR_ASUNTOS))
+
+
 def horas_por_dia(citas, desde, hasta):
     """Horas que suman por día (sin contar dos veces los cruces). Incluye días laborables sin actividades.
     Devuelve {fecha: (horas, es_laborable)}."""
@@ -834,6 +845,12 @@ def main():
                 print("\nNo se pudo leer Outlook. Asegúrate de que Outlook clásico esté abierto,")
                 print("que no lo cierres mientras el script lee el calendario, y vuelve a ejecutarlo.")
                 sys.exit(1)
+
+    # El almuerzo se queda en el calendario, pero no se sube a Time Capture (igual que en la app)
+    if args.cita and citas and no_subir(citas[0]):
+        print("El almuerzo no se sube a Time Capture.")
+        return
+    citas = [c for c in citas if not no_subir(c)]
 
     cat = Catalogos()
 

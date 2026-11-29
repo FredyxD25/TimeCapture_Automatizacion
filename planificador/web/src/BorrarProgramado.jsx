@@ -35,7 +35,7 @@ export default function BorrarProgramado({ dias, cerrar, alTerminar }) {
       <div className="panel ancho">
         <div className="panel-cabecera">
           <h3>{resultado ? "Resultado" : "Borrar lo programado (excepto reuniones)"}</h3>
-          {!enviando && <button className="cerrar" onClick={cerrar} aria-label="Cerrar">×</button>}
+          {!enviando && <button className="cerrar" onClick={() => { cerrar(); if (resultado) alTerminar(); }} aria-label="Cerrar">×</button>}
         </div>
 
         {!resultado && (

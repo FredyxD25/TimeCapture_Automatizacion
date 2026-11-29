@@ -76,6 +76,6 @@ export default function Clasificacion({ valor, catalogos, onChange, compacto = f
 }
 
 export function errorClasificacion(c) {
-  if (!c.pais || !c.gerencia || !c.proceso || !c.negocio || !c.cliente) return "Clasificación incompleta";
+  if (!c || !c.pais || !c.gerencia || !c.proceso || !c.negocio || !c.cliente) return "Clasificación incompleta";
   return "";
 }

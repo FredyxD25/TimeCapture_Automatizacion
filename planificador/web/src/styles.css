@@ -49,7 +49,7 @@ input, select { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px so
 .leyenda { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--suave); margin: 10px 2px; }
 .leyenda span { display: flex; align-items: center; gap: 6px; }
 .m { display: inline-block; flex: none; width: 14px; height: 12px; border-radius: 3px; }
-.m-reunion { background: #fff; border: 1px solid #9aa4b2; border-left: 4px solid var(--primario); }
+.m-reunion { background: #e3edfc; border: 1px solid #8fb0e3; border-left: 5px solid var(--primario); }
 .m-pendiente { background: repeating-linear-gradient(45deg, #eef0f3, #eef0f3 3px, #fff 3px, #fff 6px); border: 1px dashed #9aa4b2; }
 .m-propia { background: #e5e7eb; }
 .m-borrar { background: #fff; border: 1px dashed #d0d5dd; }
@@ -72,7 +72,13 @@ input, select { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px so
 
 .cita, .bloque { position: absolute; border-radius: 5px; font-size: 11px; line-height: 1.25; padding: 2px 5px; overflow: hidden; cursor: pointer; }
 .cita { border: 1px solid #c9cfd8; background: #fff; }
-.cita.reunion { border-left: 4px solid var(--primario); font-weight: 600; }
+/* Reuniones: fondo azul claro, borde azul y barra gruesa con el color de su etiqueta, para no confundirlas con bloques ni citas propias */
+.cita.reunion {
+  background: #e3edfc; border: 1px solid #8fb0e3; border-left: 6px solid var(--primario);
+  color: #0f2f63; font-weight: 600; box-shadow: 0 1px 2px rgba(31, 95, 191, .25);
+}
+.cita .icono-reunion { font-size: 10px; margin-right: 2px; }
+.cita.pendiente .icono-reunion { opacity: .6; }
 .cita.pendiente { background: repeating-linear-gradient(45deg, #f3f4f6, #f3f4f6 3px, #fff 3px, #fff 6px); border-style: dashed; color: var(--suave); }
 .cita.propia { background: #e5e7eb; }
 .cita.borrar { background: #fff; border: 1px dashed #d0d5dd; color: #9aa1ad; text-decoration: line-through; font-size: 9px; padding: 1px 2px; }

@@ -14,6 +14,7 @@ se guarda título -> etiqueta, y la próxima actividad igual o parecida la sugie
 """
 
 import json
+import os
 import re
 import threading
 import time as reloj
@@ -62,13 +63,24 @@ def guardar_reglas(reglas):
 def leer_aprendidas():
     """{título normalizado: {"titulo", "categoria", "veces", "ultima"}}"""
     try:
-        return json.loads(APRENDIDAS.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
+        return json.loads(APRENDIDAS.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    except json.JSONDecodeError:
+        # Archivo dañado: se aparta (no se pierde) y se empieza de nuevo
+        dañado = APRENDIDAS.with_name(f"etiquetas_aprendidas.corrupto_{datetime.now():%Y%m%d_%H%M%S}.json")
+        try:
+            APRENDIDAS.replace(dañado)
+        except OSError:
+            pass
         return {}
 
 
 def _guardar_aprendidas(datos):
-    APRENDIDAS.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Escritura atómica: si la app se cierra a mitad de camino, el archivo anterior queda intacto
+    tmp = APRENDIDAS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, APRENDIDAS)
 
 
 def aprender(titulo, categoria):
