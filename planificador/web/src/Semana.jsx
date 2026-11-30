@@ -112,6 +112,15 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
       const { arrastre: a, dias: ds, cambiarDia: cambiar } = ultimo.current;
       setArrastre(null);
       if (!a) return;
+      if (a.copia) {
+        if (!a.movio || !a.destino) return;
+        const copia = {
+          id: nuevoId(), titulo: a.copia.titulo, categoria: a.copia.categoria || "",
+          inicio: conHora(a.destino.fecha, hhmm(a.destino.inicio)), fin: conHora(a.destino.fecha, hhmm(a.destino.fin)),
+        };
+        cambiar(a.destino.fecha, (d) => ({ bloques: [...d.bloques, copia].sort((x, z) => x.inicio.localeCompare(z.inicio)) }));
+        return;
+      }
       if (!a.movio) return a.modo === "mover" ? setEditando({ fecha: a.origen, tipo: "bloque", id: a.id }) : undefined;
       if (!a.destino) return;
       const bloque = ds.find((d) => d.fecha === a.origen)?.bloques.find((b) => b.id === a.id);
@@ -142,6 +151,21 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
     };
   }, [arrastre?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Mantener oprimido el clic derecho sobre una tarea (bloque propuesto o cita ya cargada) y mover el mouse
+  // genera una copia que se suelta donde se quiera, en cualquier día; el original queda igual
+  const empezarCopia = (e, fecha, origen) => {
+    if (e.button !== 2) return false;
+    e.preventDefault();
+    const [ini, fin] = [aMin(origen.inicio), aMin(origen.fin)];
+    setArrastre({
+      id: null, copia: origen, origen: fecha, modo: "mover", ini, fin, dur: Math.max(15, fin - ini),
+      offset: (e.clientY - e.currentTarget.getBoundingClientRect().top) / PX, x0: e.clientX, y0: e.clientY,
+      movio: false, destino: null,
+    });
+    return true;
+  };
+  const sinMenu = (e) => e.preventDefault(); // el clic derecho sobre tareas es para copiar, no para el menú
+
   if (!dias.length) return null;
   const y = (min) => (Math.max(INICIO, Math.min(FIN, min)) - INICIO) * PX;
 
@@ -158,6 +182,7 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
     <div
       ref={semanaRef}
       className={`semana ${PX < 0.95 ? "compacta" : ""}`}
+      onContextMenu={sinMenu /* al soltar una copia el cursor puede quedar fuera de la tarea */}
     >
       <div className="eje" style={{ height: (FIN - INICIO) * PX + 56 }}>
         <div className="cabecera-eje" />
@@ -224,6 +249,8 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
                       ...(clase === "reunion" && cat && color.fondo !== "#E8EBF0" ? { borderLeftColor: color.fondo } : {}),
                     }}
                     onClick={() => setEditando({ fecha: dia.fecha, tipo: "cita", id: c.id })}
+                    onPointerDown={(e) => empezarCopia(e, dia.fecha, { titulo: c.titulo, categoria: cat, inicio: c.inicio, fin: c.fin })}
+                    onContextMenu={sinMenu}
                   >
                     {esReunion && clase !== "borrar" && <span className="icono-reunion" aria-label={quien}>👥</span>}
                     <span className="hora-cita">{c.inicio.slice(11)}</span> {c.titulo}
@@ -242,7 +269,7 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
                   <div
                     key={b.id}
                     className={`bloque ${b.almuerzo ? "almuerzo" : ""} ${cruza || fuera || encima ? "alerta-bloque" : ""} ${arrastrado ? "arrastrado" : ""}`}
-                    title={`${b.titulo}\n${b.inicio.slice(11)}–${b.fin.slice(11)}\n${b.categoria || "Sin categoría"}${cruza ? "\n⚠ Se cruza con una reunión" : ""}${encima ? "\n⚠ Se cruza con otro bloque" : ""}${fuera ? "\n⚠ Fuera del horario" : ""}\nClic para editar · arrastra para moverlo`}
+                    title={`${b.titulo}\n${b.inicio.slice(11)}–${b.fin.slice(11)}\n${b.categoria || "Sin categoría"}${cruza ? "\n⚠ Se cruza con una reunión" : ""}${encima ? "\n⚠ Se cruza con otro bloque" : ""}${fuera ? "\n⚠ Fuera del horario" : ""}\nClic para editar · arrastra para moverlo\nClic derecho sostenido y arrastrar: crea una copia`}
                     style={{
                       top: y(bi),
                       height: Math.max(14, y(bf) - y(bi) - 2),
@@ -251,7 +278,9 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
                     }}
                     tabIndex={0}
                     onKeyDown={(e) => e.key === "Enter" && setEditando({ fecha: dia.fecha, tipo: "bloque", id: b.id })}
+                    onContextMenu={sinMenu}
                     onPointerDown={(e) => {
+                      if (empezarCopia(e, dia.fecha, { titulo: b.titulo, categoria: b.categoria, inicio: b.inicio, fin: b.fin })) return;
                       if (e.button !== 0) return;
                       e.preventDefault();
                       const top = e.currentTarget.getBoundingClientRect().top;
@@ -277,6 +306,7 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
                   style={{ top: y(arrastre.destino.inicio), height: Math.max(14, (arrastre.destino.fin - arrastre.destino.inicio) * PX - 2) }}
                 >
                   {hhmm(arrastre.destino.inicio)}–{hhmm(arrastre.destino.fin)}
+                  {arrastre.copia && " \u00b7 copia"}
                   {arrastre.modo !== "mover" && ` · ${((arrastre.destino.fin - arrastre.destino.inicio) / 60).toFixed(2).replace(/\.?0+$/, "")} h`}
                 </div>
               )}
