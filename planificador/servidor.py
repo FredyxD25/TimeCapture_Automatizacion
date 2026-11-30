@@ -512,9 +512,17 @@ def get_semana():
             del_dia = [c for c in citas if c["inicio"].startswith(d.isoformat())]
             festivo = d in FESTIVOS
             cierre = es_semana_cierre(d)
+            # El almuerzo que ya está en el calendario se conserva (no se borra para crear otro igual).
+            # Solo se reemplaza si se cruza con una reunión o cita que se mantiene, o si hay más de uno.
+            fijas_dia = [(c["inicio"], c["fin"]) for c in del_dia if c["tipo"] in ("reunion", "propia")]
+            almuerzo_conservado = False
             for c in del_dia:
                 # En festivos no se borra nada
-                c["accion"] = "borrar" if c["tipo"] in ("generica", "almuerzo") and not festivo else "mantener"
+                c["accion"] = "borrar" if c["tipo"] == "generica" and not festivo else "mantener"
+                if c["tipo"] == "almuerzo" and not festivo:
+                    cruza = any(a < c["fin"] and c["inicio"] < b for a, b in fijas_dia)
+                    c["accion"] = "borrar" if cruza or almuerzo_conservado else "mantener"
+                    almuerzo_conservado = almuerzo_conservado or c["accion"] == "mantener"
                 # En la semana de cierre, un informe semanal con su nombre normal se reemplaza por su versión CIERRE
                 if cierre and c["tipo"] == "propia" and etiquetas.normalizar(c["titulo"]) in semanales_normales:
                     c["accion"] = "borrar"
