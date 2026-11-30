@@ -231,9 +231,9 @@ def planificar_dia(dia, citas_dia, catalogo, periodicas=None):
         avisos = ["El almuerzo se cruza con una reunión"] if cruce_almuerzo else []
 
     # Primero va una vez cada periódica asignada a este día (urgentes primero) y cada semanal del día,
-    # en el primer hueco donde quepa completa. Si sobra tiempo, se repiten las semanales para completar
-    # la jornada, pero solo si el día tiene al menos dos actividades distintas: con una sola, el resto
-    # queda en blanco para completarlo a mano (un día no debe irse en una sola actividad).
+    # en el primer hueco donde quepa completa. Si sobra tiempo, siempre se completa la jornada: se repiten
+    # las semanales del día y, si el día tiene menos de dos actividades distintas, se suman semanales de
+    # otros días para que la jornada no se vaya en una sola actividad.
     # Lo que ya está en el calendario ese día (con el mismo título) no se vuelve a proponer
     ya_estan = {etiquetas.normalizar(c["titulo"]) for c in fijas}
     nueva = lambda t: etiquetas.normalizar(t["titulo"]) not in ya_estan  # noqa: E731
@@ -242,7 +242,9 @@ def planificar_dia(dia, citas_dia, catalogo, periodicas=None):
     semanales = [t for t in semanales_catalogo if dia.weekday() in (t.get("dias") or []) and nueva(t)]
     periodicas = sorted([t for t in (periodicas or []) if nueva(t)], key=lambda t: not t.get("urgente"))
     cola = periodicas + semanales
-    relleno = semanales or [t for t in semanales_catalogo if nueva(t)]
+    # Semanales de otros días, empezando por las del día siguiente (así cada día recibe otras distintas)
+    otras = sorted([t for t in semanales_catalogo if nueva(t) and t not in semanales],
+                   key=lambda t: min(((d - dia.weekday()) % 7 for d in (t.get("dias") or [0])), default=7))
     minimo = timedelta(minutes=BLOQUE_MIN)
     huecos = [[redondear(a), b] for a, b in restar([(j_ini, j_fin)], ocupados + [(datetime.fromisoformat(b["inicio"]), datetime.fromisoformat(b["fin"])) for b in bloques])]
     huecos = [h for h in huecos if h[1] - h[0] >= minimo]
@@ -269,9 +271,17 @@ def planificar_dia(dia, citas_dia, catalogo, periodicas=None):
         agregar(tarea, hueco[0], fin)
         hueco[0] = fin
 
-    # 2) Completar la jornada repitiendo las semanales, solo si el día ya tiene dos actividades distintas
+    # 2) Completar siempre la jornada. Con dos o más actividades distintas se repiten las semanales del día;
+    #    con menos, se agregan semanales de otros días hasta tener variedad.
     distintas = {b["titulo"] for b in bloques if not b.get("almuerzo")}
-    if len(distintas) >= 2 and relleno:
+    relleno = list(semanales)
+    for t in otras:
+        if len(distintas | {r["titulo"] for r in relleno}) >= 2 and relleno:
+            break
+        relleno.append(t)
+    if not relleno:
+        relleno = [t for t in cola]  # sin semanales: se repiten las periódicas del día
+    if relleno:
         i = 0
         for hueco in sorted(huecos, key=lambda h: h[0]):
             while hueco[1] - hueco[0] >= minimo:
@@ -283,7 +293,7 @@ def planificar_dia(dia, citas_dia, catalogo, periodicas=None):
                 agregar(tarea, hueco[0], fin)
                 hueco[0] = fin
     elif any(h[1] - h[0] >= minimo for h in huecos):
-        avisos.append("Solo hay una actividad para este día: el resto queda libre para completarlo")
+        avisos.append("No hay tareas en el catálogo para completar este día")
 
     # Lo que no cupo queda pendiente: la interfaz lo ubica si se libera espacio
     pendientes = [{k: t.get(k) for k in ("id", "titulo", "categoria", "duracion", "urgente")} for t in pendientes_tareas]

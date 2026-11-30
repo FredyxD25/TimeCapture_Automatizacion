@@ -45,7 +45,7 @@ export default function Clasificacion({ valor, catalogos, onChange, compacto = f
           {catalogos.negocios.map((n) => <option key={n}>{n}</option>)}
         </select>
       </label>
-      <label className="clientes">Cliente(s)
+      <label className="clientes">Cliente(s) <span className="suave">(opcional)</span>
         <div className="chips">
           {clientes.map((c) => (
             <span key={c} className="chip">
@@ -76,6 +76,6 @@ export default function Clasificacion({ valor, catalogos, onChange, compacto = f
 }
 
 export function errorClasificacion(c) {
-  if (!c || !c.pais || !c.gerencia || !c.proceso || !c.negocio || !c.cliente) return "Clasificación incompleta";
+  if (!c || !c.pais || !c.gerencia || !c.proceso || !c.negocio) return "Clasificación incompleta"; // el cliente es opcional
   return "";
 }

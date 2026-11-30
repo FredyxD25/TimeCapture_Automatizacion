@@ -144,8 +144,9 @@ class Catalogos:
             e.append(f"Proceso '{c['proceso']}' no existe para esa gerencia")
         if c["negocio"] not in self.negocios:
             e.append(f"Negocio '{c['negocio']}' no existe")
-        for cli in c["cliente"].split("|"):
-            if cli not in self.clientes:
+        # El cliente es opcional: puede quedar en blanco
+        for cli in (c.get("cliente") or "").split("|"):
+            if cli and cli not in self.clientes:
                 e.append(f"Cliente '{cli}' no existe")
         return e
 
