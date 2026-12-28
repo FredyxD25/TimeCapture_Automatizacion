@@ -207,8 +207,8 @@ def ubicar_almuerzo(dia, ocupados):
     return mejor, mejor_cruce > 0
 
 
-def planificar_dia(dia, citas_dia, catalogo, periodicas=None):
-    """Devuelve la propuesta de bloques para un día laborable."""
+def huecos_del_dia(dia, citas_dia):
+    """Huecos libres del día. Devuelve (huecos, bloques con el almuerzo si hay que proponerlo, avisos)."""
     j_ini = datetime.combine(dia, HORARIO[dia.weekday()][0])
     j_fin = datetime.combine(dia, HORARIO[dia.weekday()][1])
 
@@ -216,7 +216,6 @@ def planificar_dia(dia, citas_dia, catalogo, periodicas=None):
     # ("Actividad N") o el almuerzo que el usuario decidió no borrar
     conservadas = [c for c in citas_dia if c["tipo"] in ("reunion", "propia", "generica", "almuerzo")
                    and c.get("accion") != "borrar"]
-    fijas = [c for c in conservadas if c["tipo"] != "almuerzo"]
     ocupados = [(datetime.fromisoformat(c["inicio"]), datetime.fromisoformat(c["fin"])) for c in conservadas]
 
     if any(c["tipo"] == "almuerzo" for c in conservadas):
@@ -229,25 +228,58 @@ def planificar_dia(dia, citas_dia, catalogo, periodicas=None):
             "almuerzo": True,
         }]
         avisos = ["El almuerzo se cruza con una reunión"] if cruce_almuerzo else []
-
-    # Primero va una vez cada periódica asignada a este día (urgentes primero) y cada semanal del día,
-    # en el primer hueco donde quepa completa. Si sobra tiempo, siempre se completa la jornada: se repiten
-    # las semanales del día y, si el día tiene menos de dos actividades distintas, se suman semanales de
-    # otros días para que la jornada no se vaya en una sola actividad.
-    # Lo que ya está en el calendario ese día (con el mismo título) no se vuelve a proponer
-    ya_estan = {etiquetas.normalizar(c["titulo"]) for c in fijas}
-    nueva = lambda t: etiquetas.normalizar(t["titulo"]) not in ya_estan  # noqa: E731
-    # En los primeros días hábiles del mes los informes semanales son el cierre del mes anterior
-    semanales_catalogo = [como_cierre(t, dia) for t in catalogo if frecuencia(t) == "semanal"]
-    semanales = [t for t in semanales_catalogo if dia.weekday() in (t.get("dias") or []) and nueva(t)]
-    periodicas = sorted([t for t in (periodicas or []) if nueva(t)], key=lambda t: not t.get("urgente"))
-    cola = periodicas + semanales
-    # Semanales de otros días, empezando por las del día siguiente (así cada día recibe otras distintas)
-    otras = sorted([t for t in semanales_catalogo if nueva(t) and t not in semanales],
-                   key=lambda t: min(((d - dia.weekday()) % 7 for d in (t.get("dias") or [0])), default=7))
+        ocupados = ocupados + [(a_ini, a_fin)]
     minimo = timedelta(minutes=BLOQUE_MIN)
-    huecos = [[redondear(a), b] for a, b in restar([(j_ini, j_fin)], ocupados + [(datetime.fromisoformat(b["inicio"]), datetime.fromisoformat(b["fin"])) for b in bloques])]
-    huecos = [h for h in huecos if h[1] - h[0] >= minimo]
+    huecos = [[redondear(a), b] for a, b in restar([(j_ini, j_fin)], ocupados)]
+    return [h for h in huecos if h[1] - h[0] >= minimo], bloques, avisos
+
+
+def ocupar(huecos, duracion):
+    """Reserva la duración en los huecos (los modifica) y devuelve los tramos usados: en el primer hueco donde
+    quepa completa o, si no cabe en ninguno, partida entre varios. Puede devolver menos de lo pedido."""
+    minimo = timedelta(minutes=BLOQUE_MIN)
+    falta = timedelta(minutes=duracion)
+    tramos = []
+    completo = next((h for h in huecos if h[1] - h[0] >= max(falta, minimo)), None)
+    for hueco in ([completo] if completo else huecos):
+        if hueco[1] - hueco[0] < minimo:
+            continue
+        fin = min(hueco[0] + max(falta, minimo), hueco[1])
+        if hueco[1] - fin < minimo:
+            fin = hueco[1]  # evita dejar un pedacito suelto al final del hueco
+        tramos.append((hueco[0], fin))
+        falta -= fin - hueco[0]
+        hueco[0] = fin
+        if falta < minimo:
+            break
+    return tramos
+
+
+def orden_del_dia(tareas):
+    """Urgentes primero (las más cortas antes, para que salgan temprano); luego las periódicas y las semanales."""
+    return sorted(tareas, key=lambda t: (0, t["duracion"]) if t.get("urgente") else (1, frecuencia(t) == "semanal"))
+
+
+def cabe_todo(huecos, tareas):
+    """¿Caben completas todas las tareas en los huecos del día? (se tolera perder menos de un bloque mínimo)"""
+    libres = [list(h) for h in huecos]
+    for t in orden_del_dia(tareas):
+        usados = sum((b - a).total_seconds() / 60 for a, b in ocupar(libres, t["duracion"]))
+        if usados <= t["duracion"] - BLOQUE_MIN or not usados:
+            return False
+    return True
+
+
+def planificar_dia(dia, citas_dia, asignadas, relleno=None):
+    """Propuesta de bloques de un día. asignadas: lo que le tocó en el reparto de la semana (una vez cada una);
+    relleno: semanales de la semana con las que se completa la jornada si sobra tiempo."""
+    huecos, bloques, avisos = huecos_del_dia(dia, citas_dia)
+    minimo = timedelta(minutes=BLOQUE_MIN)
+    # Lo que ya está en el calendario ese día (con el mismo título) no se vuelve a proponer
+    ya_estan = {etiquetas.normalizar(c["titulo"]) for c in citas_dia
+                if c["tipo"] in ("reunion", "propia", "generica") and c.get("accion") != "borrar"}
+    nueva = lambda t: etiquetas.normalizar(t["titulo"]) not in ya_estan  # noqa: E731
+    cola = orden_del_dia([t for t in asignadas if nueva(t)])
 
     def agregar(tarea, ini, fin):
         bloques.append({
@@ -256,38 +288,32 @@ def planificar_dia(dia, citas_dia, catalogo, periodicas=None):
             **({"urgente": True} if tarea.get("urgente") else {}),
         })
 
-    # 1) Cada tarea una vez: en el primer hueco donde quepa completa; si no cabe en ninguno, en el más grande
+    # 1) Cada tarea una vez
     pendientes_tareas = []
     for tarea in cola:
-        dur = timedelta(minutes=int(tarea.get("duracion") or 60))
-        libres = [h for h in huecos if h[1] - h[0] >= minimo]
-        hueco = next((h for h in libres if h[1] - h[0] >= dur), None) or max(libres, key=lambda h: h[1] - h[0], default=None)
-        if hueco is None:
+        tramos = ocupar(huecos, int(tarea.get("duracion") or 60))
+        for ini, fin in tramos:
+            agregar(tarea, ini, fin)
+        if not tramos:
             pendientes_tareas.append(tarea)
-            continue
-        fin = min(hueco[0] + dur, hueco[1])
-        if hueco[1] - fin < minimo:
-            fin = hueco[1]  # evita dejar un pedacito suelto al final del hueco
-        agregar(tarea, hueco[0], fin)
-        hueco[0] = fin
 
-    # 2) Completar siempre la jornada. Con dos o más actividades distintas se repiten las semanales del día;
-    #    con menos, se agregan semanales de otros días hasta tener variedad.
+    # 2) Completar siempre la jornada: se repiten las semanales del día y, si hay menos de dos actividades
+    #    distintas, se suman otras de la semana para que la jornada no se vaya en una sola.
     distintas = {b["titulo"] for b in bloques if not b.get("almuerzo")}
-    relleno = list(semanales)
-    for t in otras:
-        if len(distintas | {r["titulo"] for r in relleno}) >= 2 and relleno:
+    repetir = [t for t in cola if frecuencia(t) == "semanal"]
+    for t in relleno or []:
+        if len(distintas | {r["titulo"] for r in repetir}) >= 2 and repetir:
             break
-        relleno.append(t)
-    if not relleno:
-        relleno = [t for t in cola]  # sin semanales: se repiten las periódicas del día
-    if relleno:
+        if nueva(t) and t["titulo"] not in {r["titulo"] for r in repetir}:
+            repetir.append(t)
+    repetir = repetir or cola  # sin semanales: se repiten las periódicas del día
+    if repetir:
         i = 0
         for hueco in sorted(huecos, key=lambda h: h[0]):
             while hueco[1] - hueco[0] >= minimo:
-                tarea = relleno[i % len(relleno)]
+                tarea = repetir[i % len(repetir)]
                 i += 1
-                fin = min(hueco[0] + timedelta(minutes=int(tarea.get("duracion") or 60)), hueco[1])
+                fin = min(hueco[0] + max(minimo, timedelta(minutes=int(tarea.get("duracion") or 60))), hueco[1])
                 if hueco[1] - fin < minimo:
                     fin = hueco[1]
                 agregar(tarea, hueco[0], fin)
@@ -345,19 +371,22 @@ def numero_habil(d):
 
 
 def dias_posibles(tarea, desde, hasta):
-    """Días hábiles del rango en los que puede ir una tarea quincenal o mensual."""
+    """Días hábiles del rango en los que puede ir una tarea quincenal, mensual o bimestral."""
     f = frecuencia(tarea)
+    por_mes = f in ("mensual", "bimestral")
+    # Bimestral: igual que la mensual, pero un mes sí y otro no (mes_inicio 1 = ene, mar, may…; 2 = feb, abr, jun…)
+    mes_inicio = int(tarea.get("mes_inicio") or 1)
     posibles = []
     d = desde
     while d <= hasta:
-        if es_habil(d):
-            if f == "quincenal" or (f == "mensual" and tarea.get("dia_mes")):
+        if es_habil(d) and not (f == "bimestral" and (d.month - mes_inicio) % 2):
+            if f == "quincenal" or (por_mes and tarea.get("dia_mes")):
                 objetivos = tarea.get("dias_mes") or [tarea.get("dia_mes")]
                 # Un día 29–31 en un mes más corto se toma como el último día del mes
                 ultimo = calendar.monthrange(d.year, d.month)[1]
                 if any(habil_desde(d.replace(day=min(int(n), ultimo))) == d for n in objetivos if n):
                     posibles.append(d)
-            elif f == "mensual" and tarea.get("habiles"):
+            elif por_mes and tarea.get("habiles"):
                 a, b = tarea["habiles"]
                 if a <= (numero_habil(d) or 0) <= b:
                     posibles.append(d)
@@ -365,30 +394,188 @@ def dias_posibles(tarea, desde, hasta):
     return posibles
 
 
-def repartir_periodicas(catalogo, desde, hasta, ya_programadas=None):
-    """ya_programadas: {título normalizado: [fechas]} de lo que ya está en Outlook en los meses del rango;
-    una tarea mensual/quincenal que ya existe en su mes (o quincena) no se vuelve a proponer."""
+def lunes_de(d):
+    return d - timedelta(days=d.weekday())
+
+
+def cierre_en_calendario(titulo, d, ya_programadas):
+    """¿El cierre de ese informe semanal ya está en el calendario en el mes de d?"""
+    fechas = ya_programadas.get(etiquetas.normalizar(CIERRE_PREFIJO + titulo), [])
+    return any((f.year, f.month) == (d.year, d.month) for f in fechas)
+
+
+def dias_semanal(tarea, lunes):
+    """Días hábiles que le tocan a un informe semanal en esa semana. Si su día es festivo pasa al siguiente
+    día hábil de la semana o, si no hay, al anterior."""
+    habiles = [d for d in (lunes + timedelta(days=k) for k in range(5)) if es_habil(d)]
+    dias = []
+    for k in sorted(tarea.get("dias") or []):
+        n = lunes + timedelta(days=k)
+        d = next((h for h in habiles if h >= n), habiles[-1] if habiles else None)
+        if d and d not in dias:
+            dias.append(d)
+    return dias
+
+
+def semanales_de(catalogo, lunes):
+    """[(día, tarea)] de los informes semanales de esa semana, con el título que les toca: cierre o seguimiento."""
+    salida = []
+    for t in catalogo:
+        if frecuencia(t) != "semanal":
+            continue
+        dias = dias_semanal(t, lunes)
+        # Un solo cierre por mes: con festivos, la semana anterior pudo llevarlo ya
+        antes = {(d.year, d.month) for d in dias_semanal(t, lunes - timedelta(days=7)) if es_semana_cierre(d)}
+        cierres = [d for d in dias if es_semana_cierre(d) and (d.year, d.month) not in antes]
+        if cierres:
+            # Si esa semana lleva el cierre de un informe, no hay además seguimiento del mismo informe
+            salida.append((cierres[0], como_cierre(t, cierres[0])))
+        else:
+            salida += [(d, t) for d in dias]
+    return salida
+
+
+def repartir_periodicas(catalogo, desde, hasta, ya_programadas=None, carga=None):
+    """Asigna cada tarea quincenal/mensual/bimestral a un día de su ventana: el de menos carga.
+    Devuelve {día: [(tarea, días de su ventana)]}.
+    ya_programadas: {título normalizado: [fechas]} de lo que ya está en Outlook en los meses del rango;
+    una tarea que ya existe en su mes (o quincena) no se vuelve a proponer.
+    carga: minutos ya comprometidos por día (negativos = espacio libre)."""
     ya_programadas = ya_programadas or {}
-    """Asigna cada tarea quincenal/mensual a un día de su ventana, repartiendo la carga."""
-    asignadas = {}
-    carga = {}
-    for t in sorted(catalogo, key=lambda t: not t.get("urgente")):
-        if frecuencia(t) not in ("quincenal", "mensual"):
+    carga = dict(carga or {})
+    ventanas = []
+    for t in catalogo:
+        if frecuencia(t) not in ("quincenal", "mensual", "bimestral"):
             continue
         # Una vez por ventana: agrupa los días posibles por (mes, quincena)
         grupos = {}
         for d in dias_posibles(t, desde, hasta):
-            clave = (d.year, d.month, 0 if frecuencia(t) == "mensual" else (1 if d.day >= 16 else 0))
+            clave = (d.year, d.month, 0 if frecuencia(t) != "quincenal" else (1 if d.day >= 16 else 0))
             grupos.setdefault(clave, []).append(d)
         existentes = ya_programadas.get(etiquetas.normalizar(t["titulo"]), [])
         for (anio, mes, quincena), dias in grupos.items():
-            if any(f.year == anio and f.month == mes and (frecuencia(t) == "mensual" or (1 if f.day >= 16 else 0) == quincena)
+            if any(f.year == anio and f.month == mes and (frecuencia(t) != "quincenal" or (1 if f.day >= 16 else 0) == quincena)
                    for f in existentes):
                 continue  # ya está programada en esa ventana
-            elegido = min(dias, key=lambda d: (carga.get(d, 0), d))
-            asignadas.setdefault(elegido, []).append(t)
-            carga[elegido] = carga.get(elegido, 0) + int(t.get("duracion") or 60)
+            ventanas.append((t, dias))
+    asignadas = {}
+    # Primero las de día fijo; las que tienen varios días posibles se acomodan alrededor
+    for t, dias in sorted(ventanas, key=lambda v: (len(v[1]) > 1, not v[0].get("urgente"))):
+        elegido = min(dias, key=lambda d: (carga.get(d, 0), d))
+        asignadas.setdefault(elegido, []).append((t, dias))
+        carga[elegido] = carga.get(elegido, 0) + int(t.get("duracion") or 60)
     return asignadas
+
+
+def reducir(tarea, factor):
+    """La tarea con su duración reducida (múltiplos de PASO_MIN, nunca menos de BLOQUE_MIN)."""
+    dur = int(tarea.get("duracion") or 60)
+    if factor < 1:
+        dur = min(dur, max(BLOQUE_MIN, int(dur * factor) // PASO_MIN * PASO_MIN))
+    return {**tarea, "duracion": dur}
+
+
+def repartir_semana(encargos, huecos):
+    """Reparte los encargos de una semana. encargos: [(día, tarea, ventana)]; huecos: {día: huecos libres}.
+    Cada tarea va en su día. Las que no caben pasan a otro día de la semana y, si la semana entera no alcanza,
+    se reducen las duraciones por igual hasta que entren todas.
+    Devuelve ({día: [tareas]}, [(día, tarea)] que no cupieron, factor de duración usado)."""
+    dias = sorted(huecos)
+    # Primero lo que tiene día fijo (urgentes, periódicas y semanales); lo que tiene varios días posibles se
+    # acomoda al final, para que los cierres queden lo más cerca posible de su día
+    prioridad = sorted(encargos, key=lambda e: (not e[1].get("urgente"), frecuencia(e[1]) == "semanal"))
+    fijos = [e for e in prioridad if len(e[2]) == 1]
+    flexibles = [e for e in prioridad if len(e[2]) > 1]
+
+    def intentar(factor):
+        plan = {d: [] for d in dias}
+        faltan = []
+
+        def poner(d, t):
+            if not cabe_todo(huecos[d], plan[d] + [t]):
+                return False
+            plan[d].append(t)
+            return True
+
+        for grupo in (fijos, flexibles):
+            reducidas = [(d, reducir(tarea, factor), ventana) for d, tarea, ventana in grupo]
+            sobran = [e for e in reducidas if not poner(e[0], e[1])]
+            for d, t, ventana in sobran:
+                otros = [x for x in ventana if x in plan and x != d] + [x for x in dias if x > d and x not in ventana]
+                if frecuencia(t) == "semanal":
+                    # Adelantarla es el último recurso, y nunca un seguimiento a un día de cierre
+                    otros += [x for x in reversed(dias) if x < d and es_semana_cierre(x) == es_semana_cierre(d)]
+                if not any(poner(x, t) for x in otros):
+                    faltan.append((d, t))
+        return plan, faltan
+
+    mejor = None
+    for pct in range(100, 45, -5):
+        plan, faltan = intentar(pct / 100)
+        if mejor is None or len(faltan) < len(mejor[1]):
+            mejor = (plan, faltan, pct / 100)
+        if not faltan:
+            break
+    return mejor
+
+
+def repartir(catalogo, desde, hasta, citas_por_dia, ya_programadas):
+    """Reparto de todo el rango, semana por semana. Devuelve {día: {"asignadas", "relleno", "factor"}}."""
+    dias = [desde + timedelta(days=k) for k in range((hasta - desde).days + 1)]
+    dias = [d for d in dias if es_habil(d)]
+    huecos = {d: huecos_del_dia(d, citas_por_dia.get(d, []))[0] for d in dias}
+    normales = {etiquetas.normalizar(t["titulo"]) for t in catalogo if frecuencia(t) == "semanal"}
+
+    def hecha(t, d):
+        """El informe semanal ya está en el calendario: el cierre, en su mes; el seguimiento, en su semana."""
+        titulo = etiquetas.normalizar(t["titulo"])
+        fechas = ya_programadas.get(titulo, [])
+        if titulo not in normales:
+            return any((f.year, f.month) == (d.year, d.month) for f in fechas)
+        if len(t.get("dias") or []) > 1:
+            return d in fechas
+        # En días de cierre el nombre normal no cuenta (se reemplaza por su versión CIERRE), salvo que el cierre ya esté
+        return any(lunes_de(f) == lunes_de(d)
+                   and (not es_semana_cierre(f) or cierre_en_calendario(t["titulo"], f, ya_programadas)) for f in fechas)
+
+    semanas = {l: semanales_de(catalogo, l) for l in sorted({lunes_de(d) for d in dias})}
+    pendientes = {l: [(d, t) for d, t in ts if d in huecos and not hecha(t, d)] for l, ts in semanas.items()}
+    carga = {d: -sum((b - a).total_seconds() / 60 for a, b in huecos[d]) for d in dias}
+    for ts in pendientes.values():
+        for d, t in ts:
+            carga[d] += int(t.get("duracion") or 60)
+    periodicas = repartir_periodicas(catalogo, desde, hasta, ya_programadas, carga)
+
+    salida = {}
+    originales = {t.get("id"): int(t.get("duracion") or 60) for t in catalogo}
+    arrastre = []  # cierres y periódicas que no cupieron en su semana: van al comienzo de la siguiente
+    for lunes, semanales in semanas.items():
+        de_la_semana = {d: h for d, h in huecos.items() if lunes_de(d) == lunes}
+        # Si llega un cierre de la semana anterior, esta semana no lleva seguimiento de ese informe
+        con_cierre = {t.get("id") for t in arrastre if frecuencia(t) == "semanal"}
+        semanales = [(d, t) for d, t in semanales if t.get("id") not in con_cierre]
+        encargos = [(d, t, [d]) for d, t in pendientes[lunes] if t.get("id") not in con_cierre]
+        for d in de_la_semana:
+            for t, ventana in periodicas.get(d, []):
+                # Si ya se movió a otro día de esta semana, no se repite
+                if not any(lunes_de(f) == lunes for f in ya_programadas.get(etiquetas.normalizar(t["titulo"]), [])):
+                    encargos.append((d, t, ventana))
+        primero = min(de_la_semana)
+        encargos += [(primero, t, [primero]) for t in arrastre]
+        plan, faltan, factor = repartir_semana(encargos, de_la_semana)
+        sigue = any(l > lunes for l in semanas)
+        ya_arrastradas = {t.get("id") for t in arrastre}  # solo se arrastra una semana, no indefinidamente
+        arrastre = []
+        for d, t in faltan:
+            if sigue and t.get("id") not in ya_arrastradas and etiquetas.normalizar(t["titulo"]) not in normales:
+                arrastre.append({**t, "duracion": originales.get(t.get("id"), t["duracion"])})
+            else:
+                plan[d].append(t)  # queda como pendiente de su día
+        for d, asignadas in plan.items():
+            # Para completar la jornada: las de ese día y luego las de los días siguientes
+            relleno = [t for _, t in sorted(semanales, key=lambda x: (x[0] - d).days % 7)]
+            salida[d] = {"asignadas": asignadas, "relleno": relleno, "factor": factor}
+    return salida
 
 
 def minutos_productivos(dia_info):
@@ -487,9 +674,10 @@ def get_semana():
         _, ns = outlook()
         citas = leer_rango(ns, desde, hasta)
         etiquetas.cargar_historial(ns)
-        # Meses completos que toca el rango: para no repetir mensuales/quincenales ya programadas
-        inicio_mes = desde.replace(day=1)
-        fin_mes = (hasta.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        # Meses y semanas completos que toca el rango: para no repetir lo que ya está programado
+        inicio_mes = min(desde.replace(day=1), lunes_de(desde))
+        fin_mes = max((hasta.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1),
+                      lunes_de(hasta) + timedelta(days=4))
         del_mes = leer_rango(ns, inicio_mes, fin_mes)
     ya_programadas = {}
     for c in del_mes:
@@ -503,8 +691,7 @@ def get_semana():
             if s:
                 c["categoria_nueva"] = s["categoria"]
                 c["sugerida"] = s
-    dias = []
-    periodicas = repartir_periodicas(catalogo, desde, hasta, ya_programadas)
+    por_dia = {}
     semanales_normales = {etiquetas.normalizar(t["titulo"]) for t in catalogo if frecuencia(t) == "semanal"}
     d = desde
     while d <= hasta:
@@ -524,22 +711,33 @@ def get_semana():
                     c["accion"] = "borrar" if cruza or almuerzo_conservado else "mantener"
                     almuerzo_conservado = almuerzo_conservado or c["accion"] == "mantener"
                 # En la semana de cierre, un informe semanal con su nombre normal se reemplaza por su versión CIERRE
-                if cierre and c["tipo"] == "propia" and etiquetas.normalizar(c["titulo"]) in semanales_normales:
+                # (si el cierre de ese mes todavía no está en el calendario)
+                if cierre and c["tipo"] == "propia" and etiquetas.normalizar(c["titulo"]) in semanales_normales \
+                        and not cierre_en_calendario(c["titulo"], d, ya_programadas):
                     c["accion"] = "borrar"
                     c["reemplazo_cierre"] = True
-            del_dia_periodicas = periodicas.get(d, [])
-            bloques, avisos, pendientes = ([], ["Festivo"], []) if festivo else \
-                planificar_dia(d, del_dia, catalogo, del_dia_periodicas)
-            ini, fin = HORARIO[d.weekday()]
-            info = {
-                "fecha": d.isoformat(), "festivo": festivo,
-                "jornada": [ini.strftime("%H:%M"), fin.strftime("%H:%M")],
-                "citas": del_dia, "bloques": bloques, "avisos": avisos, "pendientes": pendientes,
-                "periodicas": [t["id"] for t in del_dia_periodicas],
-            }
-            info["minutos"] = minutos_productivos(info)
-            dias.append(info)
+            por_dia[d] = del_dia
         d += timedelta(days=1)
+
+    reparto = repartir(catalogo, desde, hasta, por_dia, ya_programadas)
+    dias, avisadas = [], set()
+    for d, del_dia in por_dia.items():
+        festivo = d in FESTIVOS
+        r = reparto.get(d, {"asignadas": [], "relleno": [], "factor": 1})
+        bloques, avisos, pendientes = ([], ["Festivo"], []) if festivo else \
+            planificar_dia(d, del_dia, r["asignadas"], r["relleno"])
+        if r["factor"] < 1 and lunes_de(d) not in avisadas:
+            avisadas.add(lunes_de(d))
+            avisos.append(f"Semana cargada: duraciones al {round(r['factor'] * 100)} % para que entren todos los informes")
+        ini, fin = HORARIO[d.weekday()]
+        info = {
+            "fecha": d.isoformat(), "festivo": festivo,
+            "jornada": [ini.strftime("%H:%M"), fin.strftime("%H:%M")],
+            "citas": del_dia, "bloques": bloques, "avisos": avisos, "pendientes": pendientes,
+            "asignadas": r["asignadas"], "relleno": r["relleno"],
+        }
+        info["minutos"] = minutos_productivos(info)
+        dias.append(info)
     return jsonify(dias)
 
 
@@ -551,9 +749,7 @@ def replanificar():
     if d in FESTIVOS:
         return jsonify({"bloques": [], "avisos": ["Festivo: no se proponen actividades"], "pendientes": []})
     citas =[c for c in dia_info["citas"] if c.get("accion") != "borrar"]
-    catalogo = leer_catalogo()
-    ids = set(dia_info.get("periodicas") or [])
-    bloques, avisos, pendientes = planificar_dia(d, citas, catalogo, [t for t in catalogo if t.get("id") in ids])
+    bloques, avisos, pendientes = planificar_dia(d, citas, dia_info.get("asignadas") or [], dia_info.get("relleno") or [])
     return jsonify({"bloques": bloques, "avisos": avisos, "pendientes": pendientes})
 
 

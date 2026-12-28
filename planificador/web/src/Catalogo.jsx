@@ -5,6 +5,7 @@ const FRECUENCIAS = [
   ["semanal", "Semanal"],
   ["quincenal", "Quincenal"],
   ["mensual", "Mensual"],
+  ["bimestral", "Bimestral"],
   ["eventual", "Eventual (solo manual)"],
 ];
 
@@ -23,9 +24,10 @@ export default function Catalogo({ catalogo, categorias, guardar }) {
   return (
     <section className="catalogo">
       <p className="ayuda">
-        Tareas con las que se llenan los huecos libres. Cada día van primero las quincenales y mensuales que le
-        tocan (las urgentes antes), luego las semanales del día; si sobra tiempo se repiten las semanales.
-        Las eventuales no se proponen solas, pero aparecen como sugerencia al editar un bloque.
+        Tareas con las que se llenan los huecos libres. Cada informe va en su día; si no cabe o es festivo, pasa a
+        otro día de la misma semana, y si la semana no alcanza se acortan las duraciones. En los primeros 5 días
+        hábiles del mes los semanales van como CIERRE, sin seguimiento aparte. Si sobra tiempo se repiten las
+        semanales. Las eventuales no se proponen solas, pero aparecen como sugerencia al editar un bloque.
       </p>
       <div className="filtros">
         {[["todas", "Todas"], ...FRECUENCIAS].map(([v, t]) => (
@@ -102,10 +104,11 @@ export default function Catalogo({ catalogo, categorias, guardar }) {
 }
 
 function porDefecto(frecuencia) {
-  const base = { frecuencia, dias: undefined, dias_mes: undefined, dia_mes: undefined, habiles: undefined };
+  const base = { frecuencia, dias: undefined, dias_mes: undefined, dia_mes: undefined, habiles: undefined, mes_inicio: undefined };
   if (frecuencia === "semanal") return { ...base, dias: [] };
   if (frecuencia === "quincenal") return { ...base, dias_mes: [1, 16] };
   if (frecuencia === "mensual") return { ...base, habiles: [1, 5] };
+  if (frecuencia === "bimestral") return { ...base, habiles: [1, 5], mes_inicio: 1 };
   return base;
 }
 
@@ -136,7 +139,7 @@ function Cuando({ fila: f, cambiar }) {
       </label>
     );
   }
-  if (frec === "mensual") {
+  if (frec === "mensual" || frec === "bimestral") {
     const porHabiles = !f.dia_mes;
     return (
       <div className="en-linea">
@@ -158,6 +161,12 @@ function Cuando({ fila: f, cambiar }) {
         ) : (
           <input type="number" min="1" max="28" className="corto" value={f.dia_mes}
             onChange={(e) => cambiar({ dia_mes: Number(e.target.value) })} />
+        )}
+        {frec === "bimestral" && (
+          <select value={f.mes_inicio || 1} onChange={(e) => cambiar({ mes_inicio: Number(e.target.value) })}>
+            <option value={1}>ene, mar, may…</option>
+            <option value={2}>feb, abr, jun…</option>
+          </select>
         )}
       </div>
     );
