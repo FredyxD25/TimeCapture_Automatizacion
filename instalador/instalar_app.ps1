@@ -15,7 +15,7 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Version       = "1.0.4"
+$Version       = "1.0.5"
 $Planificador  = Join-Path $Destino "planificador"
 $Descargas     = Join-Path $env:TEMP "instalar_planificador_outlook"
 $PythonVersion = "3.12.10"

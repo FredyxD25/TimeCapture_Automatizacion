@@ -25,6 +25,7 @@ GENERICA = re.compile(r"^\s*actividad\s*\d+", re.IGNORECASE)
 
 _estado = {"catalogos": None, "actividades": {}, "mi_correo": ""}
 _bloqueo_cat = threading.Lock()
+_bloqueo_act = threading.Lock()
 
 
 def catalogos(recargar=False):
@@ -76,7 +77,7 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
                 try:
                     c.leer_asistentes(item_por_id(ns, f"{c.EntryID}|{c.Start.isoformat(timespec='minutes')}"))
                 except Exception:
-                    c.asistentes = []
+                    pass  # quedan sin leer: se vuelve a intentar en la próxima subida
 
     @bp.post("/etiqueta")
     def poner_etiqueta():
@@ -106,6 +107,8 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
             "etiquetas": [x["displayName"] for x in json.loads(d["categories"])],
             "serie": serie,
             "claves": afectadas,
+            # La etiqueta "No productivo" quita (o devuelve) horas al día
+            "suma_horas": {k: tc.suma_horas(actividades[k]) and not tc.sin_aceptar(actividades[k]) for k in afectadas},
         })
 
     @bp.get("/catalogos")
@@ -226,7 +229,12 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
                 "festivo": date.fromisoformat(d["start_date"]) in tc.FESTIVOS,
             })
         _estado["mi_correo"] = mi_correo
-        _estado["actividades"] = actividades
+        # Time Capture y Revisión comparten este registro: se reemplaza lo de este rango y se conserva lo demás
+        # (si no, revisar otro mes dejaría sin efecto lo verificado en la otra pestaña)
+        with _bloqueo_act:
+            otras = {k: c for k, c in _estado["actividades"].items()
+                     if not desde.isoformat() <= k[:10] <= hasta.isoformat()}
+            _estado["actividades"] = {**otras, **actividades}
 
         dias = []
         aceptadas = [c for c in citas if not tc.sin_aceptar(c)]
@@ -298,6 +306,8 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
         mi_correo = _estado["mi_correo"]
         actividades = _estado["actividades"]  # copia local: una verificación en paralelo no la cambia
         resultados, respaldo = [], []
+        carpeta = Path(__file__).resolve().parent / "respaldos"
+        archivo = carpeta / f"time_capture_eliminados_{datetime.now():%Y%m%d_%H%M%S}.json"
         for clave in datos["claves"]:
             cita = actividades.get(clave)
             if cita is None:
@@ -311,6 +321,9 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
                     resultados.append({"clave": clave, "ok": False, "detalle": "ya no estaba registrada"})
                     continue
                 respaldo.append({**ex, "asistente": asistente, "asistenteEmail": mi_correo if asistente else None})
+                # El respaldo se escribe antes de eliminar cada uno: lo eliminado no se puede recuperar de otra forma
+                carpeta.mkdir(exist_ok=True)
+                archivo.write_text(json.dumps(respaldo, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
                 ruta = "deleteAppointmentAttendee" if asistente else "deleteAppointment"
                 borrar_en_tc(f"/{ruta}/{ex['uuid']}")
                 sigue = tc.buscar_existente(d, asistente, mi_correo).get("uuid")
@@ -319,13 +332,7 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
                 continue
             resultados.append({"clave": clave, "ok": not sigue,
                                "detalle": "eliminada y confirmada" if not sigue else "el servidor respondió pero sigue registrada"})
-        archivo = None
-        if respaldo:
-            carpeta = Path(__file__).resolve().parent / "respaldos"
-            carpeta.mkdir(exist_ok=True)
-            archivo = carpeta / f"time_capture_eliminados_{datetime.now():%Y%m%d_%H%M%S}.json"
-            archivo.write_text(json.dumps(respaldo, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-        return jsonify({"resultados": resultados, "respaldo": str(archivo) if archivo else None})
+        return jsonify({"resultados": resultados, "respaldo": str(archivo) if respaldo else None})
 
     @bp.post("/reparar-etiquetas")
     def reparar():

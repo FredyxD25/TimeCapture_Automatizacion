@@ -60,7 +60,8 @@ export function minutosProductivos(dia) {
   }
   for (const b of dia.bloques) if (!b.almuerzo) tramos.push([aMin(b.inicio), aMin(b.fin)]);
   let total = 0, hasta = null;
-  for (let [a, b] of tramos.sort((x, y) => x[0] - y[0])) {
+  // (una hora a medio escribir en el editor da NaN: ese bloque no cuenta hasta que esté completa)
+  for (const [a, b] of tramos.filter((t) => t.every(Number.isFinite)).sort((x, y) => x[0] - y[0])) {
     if (b <= a) continue;
     if (hasta === null || a >= hasta) { total += b - a; hasta = b; }
     else if (b > hasta) { total += b - hasta; hasta = b; }
@@ -83,6 +84,7 @@ export function huecosLibres(dia) {
     ...dia.bloques,
   ]
     .map((x) => [aMin(x.inicio), aMin(x.fin)])
+    .filter((t) => t.every(Number.isFinite))
     .sort((a, b) => a[0] - b[0]);
   const huecos = [];
   let cursor = ji;

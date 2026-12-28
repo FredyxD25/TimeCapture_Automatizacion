@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "./api.js";
+import OpcionesCategoria from "./OpcionesCategoria.jsx";
 
 const sinTildes = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
@@ -11,6 +12,16 @@ export default function EtiquetasAprendidas({ categorias }) {
 
   const cargar = () => api.aprendidas().then(setLista).catch((e) => setEstado(`Error: ${e.message}`));
   useEffect(() => { cargar(); }, []);
+
+  async function guardar(accion, mensaje) {
+    try {
+      await accion();
+      setEstado(mensaje);
+      cargar();
+    } catch (e) {
+      setEstado(`Error: ${e.message}`);
+    }
+  }
 
   const texto = sinTildes(buscar.trim());
   const visibles = lista.filter((a) => !texto || sinTildes(a.titulo).includes(texto) || sinTildes(a.categoria).includes(texto));
@@ -42,14 +53,9 @@ export default function EtiquetasAprendidas({ categorias }) {
                   <td>
                     <select
                       value={a.categoria}
-                      onChange={async (e) => {
-                        await api.ensenar(a.titulo, e.target.value);
-                        setEstado(`“${a.titulo}” → ${e.target.value} ✓`);
-                        cargar();
-                      }}
+                      onChange={(e) => guardar(() => api.ensenar(a.titulo, e.target.value), `“${a.titulo}” → ${e.target.value} ✓`)}
                     >
-                      {!categorias.some((k) => k.nombre === a.categoria) && <option>{a.categoria}</option>}
-                      {categorias.map((k) => <option key={k.nombre} value={k.nombre}>{k.nombre}</option>)}
+                      <OpcionesCategoria categorias={categorias} actual={a.categoria} />
                     </select>
                   </td>
                   <td>{a.veces}</td>
@@ -58,7 +64,7 @@ export default function EtiquetasAprendidas({ categorias }) {
                     <button
                       className="peligro"
                       title="Olvidar: dejará de sugerirse por lo aprendido"
-                      onClick={async () => { await api.olvidar(a.clave); setEstado(`Olvidado: “${a.titulo}”`); cargar(); }}
+                      onClick={() => guardar(() => api.olvidar(a.clave), `Olvidado: “${a.titulo}”`)}
                     >Olvidar</button>
                   </td>
                 </tr>

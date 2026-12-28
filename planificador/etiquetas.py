@@ -47,15 +47,29 @@ def palabras(texto):
     return {p for p in normalizar(texto).split() if len(p) > 2}
 
 
+def guardar_json(ruta, datos):
+    """Escritura atómica: si la app se cierra a mitad de camino, el archivo anterior queda intacto."""
+    tmp = ruta.with_suffix(".tmp")
+    tmp.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, ruta)
+
+
 def leer_reglas():
     try:
-        return json.loads(REGLAS.read_text(encoding="utf-8"))
+        return json.loads(REGLAS.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return []
 
 
+def _reglas_para_sugerir():
+    try:
+        return leer_reglas()
+    except ValueError:
+        return []  # archivo dañado: se sugiere con lo demás en vez de impedir leer el calendario
+
+
 def guardar_reglas(reglas):
-    REGLAS.write_text(json.dumps(reglas, ensure_ascii=False, indent=2), encoding="utf-8")
+    guardar_json(REGLAS, reglas)
 
 
 # ------------------------------------------------------------------ Aprendizaje
@@ -77,10 +91,7 @@ def leer_aprendidas():
 
 
 def _guardar_aprendidas(datos):
-    # Escritura atómica: si la app se cierra a mitad de camino, el archivo anterior queda intacto
-    tmp = APRENDIDAS.with_suffix(".tmp")
-    tmp.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, APRENDIDAS)
+    guardar_json(APRENDIDAS, datos)
 
 
 def aprender(titulo, categoria):
@@ -187,7 +198,7 @@ def sugerir(titulo, catalogo=(), reglas=None):
             return {"categoria": mejor["categoria"], "fuente": f"aprendida de «{mejor['titulo']}»"}
 
     texto = f" {norm} "
-    for regla in leer_reglas() if reglas is None else reglas:
+    for regla in _reglas_para_sugerir() if reglas is None else reglas:
         for clave in (k.strip() for k in regla.get("palabras", "").split(",")):
             k = normalizar(clave)
             if k and (f" {k} " in texto or (len(k) > 4 and k in norm)):

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { DIAS_CORTOS, nuevoId } from "./util.js";
+import OpcionesCategoria from "./OpcionesCategoria.jsx";
 
 const FRECUENCIAS = [
   ["semanal", "Semanal"],
@@ -11,6 +12,30 @@ const FRECUENCIAS = [
 
 const numeros = (texto) =>
   texto.split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 31);
+
+// Campo que se puede borrar y escribir con calma: el valor se toma al salir del campo o con Enter
+// (si se tomara en cada tecla, "16" pasaría por "1" y "1, 16" perdería la coma)
+function CampoTexto({ valor, alTerminar, ...resto }) {
+  const [texto, setTexto] = useState(String(valor));
+  useEffect(() => setTexto(String(valor)), [valor]);
+  const terminar = () => { const v = alTerminar(texto); setTexto(String(v ?? valor)); };
+  return (
+    <input {...resto} value={texto} onChange={(e) => setTexto(e.target.value)} onBlur={terminar}
+      onKeyDown={(e) => { if (e.key === "Enter") terminar(); }} />
+  );
+}
+
+function CampoNumero({ valor, min, max, cambiar, ...resto }) {
+  return (
+    <CampoTexto {...resto} type="number" min={min} max={max} valor={valor} alTerminar={(t) => {
+      const n = Math.round(Number(t));
+      if (!t.trim() || !Number.isFinite(n)) return valor; // vacío o inválido: queda el que estaba
+      const v = Math.min(max, Math.max(min, n));
+      if (v !== valor) cambiar(v);
+      return v;
+    }} />
+  );
+}
 
 export default function Catalogo({ catalogo, categorias, guardar }) {
   const [filas, setFilas] = useState(catalogo);
@@ -54,12 +79,11 @@ export default function Catalogo({ catalogo, categorias, guardar }) {
                 <td>
                   <select value={f.categoria} onChange={(e) => cambiar(f.id, { categoria: e.target.value })}>
                     <option value="">(sin categoría)</option>
-                    {categorias.map((k) => <option key={k.nombre} value={k.nombre}>{k.nombre}</option>)}
+                    <OpcionesCategoria categorias={categorias} actual={f.categoria} />
                   </select>
                 </td>
                 <td>
-                  <input type="number" min="15" step="15" value={f.duracion}
-                    onChange={(e) => cambiar(f.id, { duracion: Number(e.target.value) })} />
+                  <CampoNumero step="15" min={15} max={540} valor={f.duracion || 60} cambiar={(v) => cambiar(f.id, { duracion: v })} />
                 </td>
                 <td>
                   <select value={frec} onChange={(e) => cambiar(f.id, porDefecto(e.target.value))}>
@@ -86,7 +110,9 @@ export default function Catalogo({ catalogo, categorias, guardar }) {
           + Agregar tarea
         </button>
         <div className="espaciador" />
-        {estado && <span className="ayuda">{estado}</span>}
+        {filas !== catalogo
+          ? <span className="ayuda falta">Hay cambios sin guardar</span>
+          : estado && <span className="ayuda">{estado}</span>}
         <button
           className="primario"
           onClick={async () => {
@@ -94,7 +120,7 @@ export default function Catalogo({ catalogo, categorias, guardar }) {
               await guardar(filas.filter((f) => f.titulo.trim()));
               setEstado("Catálogo guardado ✓");
             } catch (e) {
-              setEstado(`Error: ${e.message}`);
+              window.alert(`No se pudo guardar el catálogo: ${e.message}`);
             }
           }}
         >Guardar catálogo</button>
@@ -135,12 +161,18 @@ function Cuando({ fila: f, cambiar }) {
   if (frec === "quincenal") {
     return (
       <label className="en-linea">Días del mes
-        <input className="corto" value={(f.dias_mes || []).join(", ")} onChange={(e) => cambiar({ dias_mes: numeros(e.target.value) })} />
+        <CampoTexto className="corto" valor={(f.dias_mes || []).join(", ")} alTerminar={(t) => {
+          const dias = numeros(t);
+          if (!dias.length) return undefined;
+          if (dias.join() !== (f.dias_mes || []).join()) cambiar({ dias_mes: dias });
+          return dias.join(", ");
+        }} />
       </label>
     );
   }
   if (frec === "mensual" || frec === "bimestral") {
-    const porHabiles = !f.dia_mes;
+    const porHabiles = f.dia_mes == null;
+    const [h1, h2] = [f.habiles?.[0] ?? 1, f.habiles?.[1] ?? f.habiles?.[0] ?? 1];
     return (
       <div className="en-linea">
         <select
@@ -152,15 +184,12 @@ function Cuando({ fila: f, cambiar }) {
         </select>
         {porHabiles ? (
           <>
-            <input type="number" min="1" max="23" className="corto" value={f.habiles?.[0] ?? 1}
-              onChange={(e) => cambiar({ habiles: [Number(e.target.value), Math.max(Number(e.target.value), f.habiles?.[1] ?? 1)] })} />
+            <CampoNumero min={1} max={23} className="corto" valor={h1} cambiar={(v) => cambiar({ habiles: [v, Math.max(v, h2)] })} />
             al
-            <input type="number" min="1" max="23" className="corto" value={f.habiles?.[1] ?? 1}
-              onChange={(e) => cambiar({ habiles: [Math.min(f.habiles?.[0] ?? 1, Number(e.target.value)), Number(e.target.value)] })} />
+            <CampoNumero min={1} max={23} className="corto" valor={h2} cambiar={(v) => cambiar({ habiles: [Math.min(h1, v), v] })} />
           </>
         ) : (
-          <input type="number" min="1" max="28" className="corto" value={f.dia_mes}
-            onChange={(e) => cambiar({ dia_mes: Number(e.target.value) })} />
+          <CampoNumero min={1} max={28} className="corto" valor={f.dia_mes || 1} cambiar={(v) => cambiar({ dia_mes: v })} />
         )}
         {frec === "bimestral" && (
           <select value={f.mes_inicio || 1} onChange={(e) => cambiar({ mes_inicio: Number(e.target.value) })}>

@@ -75,7 +75,7 @@ export default function Aplicar({ dias, cerrar, alTerminar }) {
               <p className="error">Hay {invalidos.length} bloque(s) sin nombre o con horas inválidas. Corrígelos antes de aplicar.</p>
             )}
             <div className="fila derecha">
-              <button onClick={cerrar}>Cancelar</button>
+              <button onClick={cerrar} disabled={enviando}>Cancelar</button>
               <button className="peligro" disabled={enviando || invalidos.length > 0} onClick={enviar}>
                 {enviando ? "Escribiendo en Outlook…" : "Confirmar y escribir en Outlook"}
               </button>

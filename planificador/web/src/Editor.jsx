@@ -1,5 +1,6 @@
 import React from "react";
 import { conHora } from "./util.js";
+import OpcionesCategoria from "./OpcionesCategoria.jsx";
 
 const NOMBRES_DIA = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 
@@ -25,7 +26,7 @@ export default function Editor({ tipo, objeto, fecha, categorias, catalogo, cerr
           <label>Categoría
             <select value={c.categoria_nueva ?? c.categoria ?? ""} onChange={(e) => guardar({ categoria_nueva: e.target.value })}>
               <option value="">(sin categoría)</option>
-              {categorias.map((k) => <option key={k.nombre} value={k.nombre}>{k.nombre}</option>)}
+              <OpcionesCategoria categorias={categorias} actual={c.categoria_nueva ?? c.categoria} />
             </select>
           </label>
         )}
@@ -72,7 +73,7 @@ export default function Editor({ tipo, objeto, fecha, categorias, catalogo, cerr
       <label>Categoría
         <select value={b.categoria} onChange={(e) => guardar({ categoria: e.target.value })}>
           <option value="">(sin categoría)</option>
-          {categorias.map((k) => <option key={k.nombre} value={k.nombre}>{k.nombre}</option>)}
+          <OpcionesCategoria categorias={categorias} actual={b.categoria} />
         </select>
       </label>
       <div className="fila">

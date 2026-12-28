@@ -22,6 +22,7 @@ export default function Revision({ desde, setDesde, hasta, setHasta, restablecer
   const [tipo, setTipo] = useState("todos");      // todos | propias | reuniones
   const [etiqueta, setEtiqueta] = useState("");
   const [cliente, setCliente] = useState("");
+  const [verFuera, setVerFuera] = useState(true); // mostrar las marcadas que no cumplen el filtro
 
   async function revisar() {
     setOcupado(true);
@@ -46,11 +47,13 @@ export default function Revision({ desde, setDesde, hasta, setHasta, restablecer
     && (tipo === "todos" || (tipo === "reuniones") === f.asistente)
     && (!etiqueta || etiquetaDe(f) === etiqueta)
     && (!cliente || clientesDe(f).includes(cliente));
+  // Las observaciones se calculan con todo lo revisado: un cruce existe aunque el filtro esconda la otra actividad
+  const anotadas = useMemo(() => (datos ? anotar(datos.filas) : []), [datos]);
   const r = useMemo(
-    () => (datos ? resumir({ ...datos, filas: datos.filas.filter(pasa), dias: datos.dias.filter((d) => enRango(d.fecha)) }) : null),
-    [datos, desde, hasta, tipo, etiqueta, cliente], // eslint-disable-line react-hooks/exhaustive-deps
+    () => (datos ? resumir({ filas: anotadas.filter(pasa), dias: datos.dias.filter((d) => enRango(d.fecha)) }) : null),
+    [anotadas, desde, hasta, tipo, etiqueta, cliente], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const enElRango = datos ? datos.filas.filter((f) => enRango(f.fecha)) : [];
+  const enElRango = datos ? anotadas.filter((f) => enRango(f.fecha)) : [];
   const opcionesEtiqueta = [...new Set(enElRango.map(etiquetaDe))].sort();
   const opcionesCliente = [...new Set(enElRango.flatMap(clientesDe))].sort();
   const hayFiltros = tipo !== "todos" || etiqueta || cliente || buscar.trim();
@@ -60,7 +63,11 @@ export default function Revision({ desde, setDesde, hasta, setHasta, restablecer
     .filter((f) => filtro === "todas" ? true : filtro === "registradas" ? f.registrada : filtro === "pendientes" ? !f.registrada : f.observaciones.length > 0)
     .filter((f) => !texto || sinTildes(f.titulo).includes(texto));
   const eliminables = visibles.filter((f) => f.registrada);
-  const aEliminar = r ? r.filas.filter((f) => f.registrada && seleccion.has(f.clave)) : [];
+  // Se elimina todo lo marcado; lo que el filtro (o el rango) esconde se muestra aparte para que nada pase inadvertido
+  const aEliminar = anotadas.filter((f) => f.registrada && seleccion.has(f.clave));
+  const clavesVisibles = new Set(visibles.map((f) => f.clave));
+  const fueraDelFiltro = aEliminar.filter((f) => !clavesVisibles.has(f.clave));
+  const quitarFuera = () => setSeleccion((s) => new Set([...s].filter((k) => clavesVisibles.has(k))));
 
   function alternar(clave) {
     setSeleccion((s) => {
@@ -69,6 +76,41 @@ export default function Revision({ desde, setDesde, hasta, setHasta, restablecer
       return n;
     });
   }
+
+  // Una fila de la tabla (la misma para las que cumplen el filtro y para las marcadas que quedan fuera)
+  const filaTabla = (f) => (
+    <tr key={f.clave} className={seleccion.has(f.clave) ? "sel" : ""}>
+      <td>
+        {f.registrada && <input type="checkbox" checked={seleccion.has(f.clave)} onChange={() => alternar(f.clave)} />}
+      </td>
+      <td className="nowrap">{DIAS[diaSemana(f.fecha)]}</td>
+      <td className="nowrap">
+        {fechaCorta(f.fecha)} {f.registrada ? `${f.tiempo_tc[0]}–${f.tiempo_tc[1]}` : `${f.inicio}–${f.fin}`}
+      </td>
+      <td>
+        {f.titulo}
+        <div className="marcas">
+          <span className="marca">{f.asistente ? "Reunión (asistente)" : "Propia"}</span>
+          {!f.suma_horas && <span className="marca">No productiva</span>}
+        </div>
+      </td>
+      {f.registrada ? (
+        <>
+          <td>{f.registro.cliente.split("|").join(", ")}</td>
+          <td>{f.registro.proceso}<div className="suave">{f.registro.gerencia}</div></td>
+          <td>{f.registro.negocio}<div className="suave">{f.registro.pais}</div></td>
+          <td>{f.etiquetas_tc || <span className="falta">(vacía)</span>}</td>
+        </>
+      ) : (
+        <td colSpan={4} className={f.error ? "falta" : "suave"} title={f.error}>
+          {f.error ? "⚠ No se pudo consultar en Time Capture: revisa de nuevo" : "No está cargada en Time Capture"}
+        </td>
+      )}
+      <td>
+        {f.observaciones.length ? f.observaciones.map((o) => <div key={o} className="falta">⚠ {o}</div>) : f.registrada ? <span className="ok">✓ Correcta</span> : ""}
+      </td>
+    </tr>
+  );
 
   return (
     <section className="tc">
@@ -146,17 +188,22 @@ export default function Revision({ desde, setDesde, hasta, setHasta, restablecer
             <label>Etiqueta
               <select value={etiqueta} onChange={(e) => setEtiqueta(e.target.value)}>
                 <option value="">Todas</option>
+                {etiqueta && !opcionesEtiqueta.includes(etiqueta) && <option>{etiqueta}</option>}
                 {opcionesEtiqueta.map((o) => <option key={o}>{o}</option>)}
               </select>
             </label>
             <label>Cliente
               <select value={cliente} onChange={(e) => setCliente(e.target.value)}>
                 <option value="">Todos</option>
+                {cliente && !opcionesCliente.includes(cliente) && <option>{cliente}</option>}
                 {opcionesCliente.map((o) => <option key={o}>{o}</option>)}
               </select>
             </label>
             <button disabled={!hayFiltros} onClick={quitarFiltros}>Quitar filtros</button>
-            <span className="ayuda">{aEliminar.length} registro(s) marcados para eliminar</span>
+            <span className="ayuda">
+              {aEliminar.length} registro(s) marcados para eliminar
+              {fueraDelFiltro.length > 0 && <b> · {fueraDelFiltro.length} fuera del filtro</b>}
+            </span>
             <div className="espaciador" />
             <button
               className="peligro"
@@ -187,37 +234,18 @@ export default function Revision({ desde, setDesde, hasta, setHasta, restablecer
               </tr>
             </thead>
             <tbody>
-              {visibles.map((f) => (
-                <tr key={f.clave} className={seleccion.has(f.clave) ? "sel" : ""}>
-                  <td>
-                    {f.registrada && <input type="checkbox" checked={seleccion.has(f.clave)} onChange={() => alternar(f.clave)} />}
-                  </td>
-                  <td className="nowrap">{DIAS[diaSemana(f.fecha)]}</td>
-                  <td className="nowrap">
-                    {fechaCorta(f.fecha)} {f.registrada ? `${f.tiempo_tc[0]}–${f.tiempo_tc[1]}` : `${f.inicio}–${f.fin}`}
-                  </td>
-                  <td>
-                    {f.titulo}
-                    <div className="marcas">
-                      <span className="marca">{f.asistente ? "Reunión (asistente)" : "Propia"}</span>
-                      {!f.suma_horas && <span className="marca">No productiva</span>}
-                    </div>
-                  </td>
-                  {f.registrada ? (
-                    <>
-                      <td>{f.registro.cliente.split("|").join(", ")}</td>
-                      <td>{f.registro.proceso}<div className="suave">{f.registro.gerencia}</div></td>
-                      <td>{f.registro.negocio}<div className="suave">{f.registro.pais}</div></td>
-                      <td>{f.etiquetas_tc || <span className="falta">(vacía)</span>}</td>
-                    </>
-                  ) : (
-                    <td colSpan={4} className="suave">No está cargada en Time Capture</td>
-                  )}
-                  <td>
-                    {f.observaciones.length ? f.observaciones.map((o) => <div key={o} className="falta">⚠ {o}</div>) : f.registrada ? <span className="ok">✓ Correcta</span> : ""}
+              {visibles.map(filaTabla)}
+              {!visibles.length && <tr><td colSpan={9} className="suave">Ninguna actividad cumple el filtro.</td></tr>}
+              {fueraDelFiltro.length > 0 && (
+                <tr className="separador-seleccion">
+                  <td colSpan={9}>
+                    <strong>También marcadas para eliminar, fuera del filtro ({fueraDelFiltro.length})</strong>
+                    <button onClick={() => setVerFuera((v) => !v)}>{verFuera ? "Ocultar" : "Mostrar"}</button>
+                    <button onClick={quitarFuera} title="Deja marcadas solo las que cumplen el filtro">Desmarcarlas</button>
                   </td>
                 </tr>
-              ))}
+              )}
+              {verFuera && fueraDelFiltro.map(filaTabla)}
             </tbody>
             </table>
           </div>
@@ -362,9 +390,10 @@ function agrupar(registradas, clavesDe) {
   return [...mapa.values()].sort((a, b) => b.min - a.min);
 }
 
-function resumir(datos) {
-  const clavesRegistradas = new Set(datos.filas.filter((f) => f.registrada).map((f) => f.clave));
-  const filas = datos.filas.map((f) => {
+// Agrega a cada fila sus observaciones y los minutos registrados
+function anotar(lista) {
+  const clavesRegistradas = new Set(lista.filter((f) => f.registrada).map((f) => f.clave));
+  return lista.map((f) => {
     const observaciones = [];
     if (f.registrada) {
       // Cruce con otra actividad que también quedó registrada (las horas se cuentan dos veces)
@@ -381,10 +410,13 @@ function resumir(datos) {
     const min = f.registrada ? duracion(f.tiempo_tc) : 0;
     return { ...f, observaciones, min };
   });
+}
+
+function resumir({ filas, dias: diasRango }) {
   const registradas = filas.filter((f) => f.registrada);
   const productivas = registradas.filter((f) => f.suma_horas);
 
-  const dias = datos.dias.map((d) => {
+  const dias = diasRango.map((d) => {
     const minRegistrado = productivas.filter((f) => f.fecha === d.fecha).reduce((s, f) => s + f.min, 0);
     const minimo = 8 * 60;
     let estado;

@@ -1,14 +1,20 @@
 import React, { useEffect, useState } from "react";
 import { api } from "./api.js";
 
+// Opciones de una lista; si el valor actual no está en ella (registro viejo, lista que no cargó) también se muestra
+const opciones = (lista, actual) => (actual && !lista.includes(actual) ? [actual, ...lista] : lista).map((x) => <option key={x}>{x}</option>);
+
 // Selector de País / Gerencia / Proceso / Negocio / Cliente(s) con las listas de Time Capture
 export default function Clasificacion({ valor, catalogos, onChange, compacto = false }) {
   const [procesos, setProcesos] = useState([]);
   const [buscar, setBuscar] = useState("");
 
   useEffect(() => {
-    if (!valor.gerencia) return setProcesos([]);
-    api.tcProcesos(valor.gerencia).then(setProcesos).catch(() => setProcesos([]));
+    setProcesos([]);
+    if (!valor.gerencia) return undefined;
+    let vigente = true; // si se cambia rápido de gerencia, solo vale la última respuesta
+    api.tcProcesos(valor.gerencia).then((p) => vigente && setProcesos(p)).catch(() => {});
+    return () => { vigente = false; };
   }, [valor.gerencia]);
 
   const clientes = valor.cliente ? valor.cliente.split("|") : [];
@@ -24,25 +30,25 @@ export default function Clasificacion({ valor, catalogos, onChange, compacto = f
     <div className={`clasificacion ${compacto ? "compacto" : ""}`}>
       <label>País
         <select value={valor.pais} onChange={(e) => set({ pais: e.target.value })}>
-          {catalogos.paises.map((p) => <option key={p}>{p}</option>)}
+          {opciones(catalogos.paises, valor.pais)}
         </select>
       </label>
       <label>Gerencia
         <select value={valor.gerencia} onChange={(e) => set({ gerencia: e.target.value, proceso: "" })}>
           <option value="">Elige gerencia</option>
-          {catalogos.gerencias.map((g) => <option key={g}>{g}</option>)}
+          {opciones(catalogos.gerencias, valor.gerencia)}
         </select>
       </label>
       <label>Proceso
         <select value={valor.proceso} onChange={(e) => set({ proceso: e.target.value })}>
           <option value="">Elige proceso</option>
-          {procesos.map((p) => <option key={p}>{p}</option>)}
+          {opciones(procesos, valor.proceso)}
         </select>
       </label>
       <label>Negocio
         <select value={valor.negocio} onChange={(e) => set({ negocio: e.target.value })}>
           <option value="">Elige negocio</option>
-          {catalogos.negocios.map((n) => <option key={n}>{n}</option>)}
+          {opciones(catalogos.negocios, valor.negocio)}
         </select>
       </label>
       <label className="clientes">Cliente(s) <span className="suave">(opcional)</span>
@@ -59,8 +65,12 @@ export default function Clasificacion({ valor, catalogos, onChange, compacto = f
             placeholder={clientes.length ? "Agregar otro…" : "Buscar cliente…"}
             onChange={(e) => {
               setBuscar(e.target.value);
-              agregarCliente(e.target.value);
+              // Se agrega al elegirlo de la lista. Mientras se escribe no: "Alpina" impediría llegar a "Alpina Productos"
+              const tipo = e.nativeEvent.inputType;
+              if (!tipo || tipo === "insertReplacementText") agregarCliente(e.target.value);
             }}
+            onKeyDown={(e) => { if (e.key === "Enter") agregarCliente(e.target.value); }}
+            onBlur={(e) => agregarCliente(e.target.value)}
           />
           <datalist id="lista-clientes-tc">
             {buscar.length >= 2 &&

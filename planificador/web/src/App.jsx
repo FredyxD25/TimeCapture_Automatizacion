@@ -15,6 +15,8 @@ function conIds(dias) {
   return dias.map((d) => ({ ...d, bloques: d.bloques.map((b) => ({ ...b, id: nuevoId() })) }));
 }
 
+const ERROR_RANGO = "Revisa el rango: “Hasta” debe ser igual o posterior a “Desde”.";
+
 export default function App() {
   // Rango compartido por todas las pestañas; al abrir la app arranca en el rango por defecto
   const [desde, setDesde] = useState(() => rangoPorDefecto().desde);
@@ -28,6 +30,7 @@ export default function App() {
   const [dias, setDias] = useState([]);
   const [categorias, setCategorias] = useState([]);
   const [catalogo, setCatalogo] = useState([]);
+  const [errorCatalogo, setErrorCatalogo] = useState(""); // si no se pudo leer, no se deja editar (se perdería al guardar)
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState("");
   const [aplicando, setAplicando] = useState(false);
@@ -50,22 +53,29 @@ export default function App() {
 
   useEffect(() => {
     api.categorias().then(setCategorias).catch((e) => setError(`No se pudieron leer las categorías: ${e.message}`));
-    api.catalogo().then(setCatalogo).catch(() => {});
+    cargarCatalogo();
     const anio = new Date().getFullYear();
     api.festivos(anio - 2, anio + 2)
       .then((lista) => setFestivos(Object.fromEntries(lista.map((f) => [f.fecha, f.nombre]))))
       .catch(() => {});
   }, []);
 
+  function cargarCatalogo() {
+    api.catalogo().then((c) => { setCatalogo(c); setErrorCatalogo(""); }).catch((e) => setErrorCatalogo(e.message));
+  }
+
   const [modificado, setModificado] = useState(false); // la propuesta tiene cambios sin aplicar
   const cargado = useRef("");   // "desde|hasta" que se está mostrando
   const peticion = useRef(0);   // solo vale la respuesta de la última carga
 
   const rangoValido = desde && hasta && desde >= "2000-01-01" && hasta >= desde;
+  useEffect(() => {
+    if (rangoValido) setError((e) => (e === ERROR_RANGO ? "" : e)); // ya se corrigió
+  }, [rangoValido]);
 
   async function cargar() {
     if (!rangoValido) {
-      setError("Revisa el rango: “Hasta” debe ser igual o posterior a “Desde”.");
+      setError(ERROR_RANGO);
       return;
     }
     const id = ++peticion.current;
@@ -82,7 +92,12 @@ export default function App() {
       setActualizado(new Date().toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
       document.querySelector(".semana")?.scrollTo({ left: 0 });
     } catch (e) {
-      if (id === peticion.current) setError(`No se pudo leer Outlook: ${e.message}. ¿Está abierto Outlook clásico?`);
+      if (id === peticion.current) {
+        setError(`No se pudo leer Outlook: ${e.message}. ¿Está abierto Outlook clásico?`);
+        // La vista quedó vacía: ya no hay cambios que proteger ni otro rango en pantalla al cual volver
+        cargado.current = clave;
+        setModificado(false);
+      }
     } finally {
       if (id === peticion.current) setCargando(false);
     }
@@ -94,7 +109,7 @@ export default function App() {
   useEffect(() => {
     if (pestana !== "plan" || !rangoCambio || modificado) return undefined;
     if (!rangoValido) {
-      setError("Revisa el rango: “Hasta” debe ser igual o posterior a “Desde”.");
+      setError(ERROR_RANGO);
       return undefined;
     }
     const t = setTimeout(cargar, 500);
@@ -127,7 +142,7 @@ export default function App() {
     <FestivosContexto.Provider value={festivos}>
     <div className="app">
       <header className="barra" ref={barraRef}>
-        <h1 className="titulo-app"><img src="/logo.png" alt="" className="logo-app" />Planificador Outlook<span className="autor-app" title="https://github.com/FredyxD25/TimeCapture_Automatizacion">v1.0.4 · por FredyxD25</span></h1>
+        <h1 className="titulo-app"><img src="/logo.png" alt="" className="logo-app" />Planificador Outlook<span className="autor-app" title="https://github.com/FredyxD25/TimeCapture_Automatizacion">v1.0.5 · por FredyxD25</span></h1>
         <nav className="pestanas">
           <button className={pestana === "plan" ? "activa" : ""} onClick={() => setPestana("plan")}>Planificador</button>
           <button className={pestana === "catalogo" ? "activa" : ""} onClick={() => setPestana("catalogo")}>Catálogo de tareas</button>
@@ -186,8 +201,14 @@ export default function App() {
         </>
       )}
 
-      {pestana === "catalogo" && (
-        <div className="columna-secciones">
+      {/* Se mantiene montado para no perder lo que estés editando al cambiar de pestaña */}
+      <div className="columna-secciones" style={pestana === "catalogo" ? undefined : { display: "none" }}>
+        {errorCatalogo ? (
+          <div className="alerta">
+            No se pudo leer el catálogo de tareas: {errorCatalogo}{" "}
+            <button onClick={cargarCatalogo}>↻ Reintentar</button>
+          </div>
+        ) : (
           <Catalogo
             catalogo={catalogo}
             categorias={categorias}
@@ -196,10 +217,10 @@ export default function App() {
               setCatalogo(datos);
             }}
           />
-          <EtiquetasAprendidas categorias={categorias} />
-          <ReglasEtiquetas categorias={categorias} />
-        </div>
-      )}
+        )}
+        {pestana === "catalogo" && <EtiquetasAprendidas categorias={categorias} />}
+        <ReglasEtiquetas categorias={categorias} />
+      </div>
 
       {/* Se mantiene montada para no perder la verificación al cambiar de pestaña */}
       <div style={{ display: pestana === "tc" ? "block" : "none" }}>

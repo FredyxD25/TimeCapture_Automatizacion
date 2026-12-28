@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { api } from "./api.js";
+import OpcionesCategoria from "./OpcionesCategoria.jsx";
 
 // Palabras clave del título -> etiqueta sugerida. Se revisan en orden: gana la primera que coincide.
 export default function ReglasEtiquetas({ categorias }) {
   const [reglas, setReglas] = useState([]);
   const [estado, setEstado] = useState("");
+  const [cargadas, setCargadas] = useState(false); // sin haberlas leído no se guarda: borraría las que hay
 
   useEffect(() => {
-    api.reglasEtiquetas().then(setReglas).catch((e) => setEstado(`Error: ${e.message}`));
+    api.reglasEtiquetas().then((r) => { setReglas(r); setCargadas(true); }).catch((e) => setEstado(`Error: ${e.message}`));
   }, []);
 
   const cambiar = (i, cambio) => setReglas((rs) => rs.map((r, k) => (k === i ? { ...r, ...cambio } : r)));
@@ -35,7 +37,7 @@ export default function ReglasEtiquetas({ categorias }) {
               <td><input value={r.palabras} onChange={(e) => cambiar(i, { palabras: e.target.value })} /></td>
               <td>
                 <select value={r.categoria} onChange={(e) => cambiar(i, { categoria: e.target.value })}>
-                  {categorias.map((k) => <option key={k.nombre} value={k.nombre}>{k.nombre}</option>)}
+                  <OpcionesCategoria categorias={categorias} actual={r.categoria} />
                 </select>
               </td>
               <td className="mover">
@@ -54,6 +56,7 @@ export default function ReglasEtiquetas({ categorias }) {
         {estado && <span className="ayuda">{estado}</span>}
         <button
           className="primario"
+          disabled={!cargadas}
           onClick={async () => {
             try {
               await api.guardarReglasEtiquetas(reglas.filter((r) => r.palabras.trim() && r.categoria));

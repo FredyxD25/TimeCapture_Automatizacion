@@ -69,7 +69,7 @@ function ocupaciones(dia) {
   return [
     ...dia.citas.filter(ocupaEspacio),
     ...dia.bloques,
-  ].map((x) => [aMin(x.inicio), aMin(x.fin)]);
+  ].map((x) => [aMin(x.inicio), aMin(x.fin)]).filter((t) => t.every(Number.isFinite));
 }
 
 function primerHueco(dia, duracion = 60) {
@@ -161,10 +161,13 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
     };
     window.addEventListener("pointermove", alMover);
     window.addEventListener("pointerup", alSoltar);
+    const cancelar = () => setArrastre(null);
+    window.addEventListener("pointercancel", cancelar);
     document.body.classList.add("arrastrando");
     return () => {
       window.removeEventListener("pointermove", alMover);
       window.removeEventListener("pointerup", alSoltar);
+      window.removeEventListener("pointercancel", cancelar);
       document.body.classList.remove("arrastrando");
     };
   }, [arrastre?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -185,7 +188,7 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
   const sinMenu = (e) => e.preventDefault(); // el clic derecho sobre tareas es para copiar, no para el menú
 
   if (!dias.length) return null;
-  const y = (min) => (Math.max(INICIO, Math.min(FIN, min)) - INICIO) * PX;
+  const y = (min) => (Number.isFinite(min) ? (Math.max(INICIO, Math.min(FIN, min)) - INICIO) * PX : 0);
 
   const horas = [];
   for (let m = INICIO; m <= FIN; m += 60) horas.push(m);
@@ -395,7 +398,8 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
           catalogo={catalogo}
           cerrar={() => {
             // Al terminar de editar, si se liberó espacio se ubican las tareas que no habían cabido
-            cambiarDia(editando.fecha, (d) => rellenarPendientes(d));
+            // (solo si hay algo que cambiar: abrir y cerrar una cita no debe contar como cambio sin aplicar)
+            if (Object.keys(rellenarPendientes(diaEditado)).length) cambiarDia(editando.fecha, (d) => rellenarPendientes(d));
             setEditando(null);
           }}
           guardar={(cambios) =>

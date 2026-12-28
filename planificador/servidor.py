@@ -614,11 +614,23 @@ def sin_cache(respuesta):
     return respuesta
 
 
+class ArchivoDañado(Exception):
+    pass
+
+
+@app.errorhandler(ArchivoDañado)
+def archivo_dañado(e):
+    return jsonify({"error": str(e)}), 500
+
+
 def leer_catalogo():
     try:
-        return json.loads(CATALOGO.read_text(encoding="utf-8"))
+        return json.loads(CATALOGO.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return []
+    except ValueError as e:
+        # No se devuelve vacío: al guardar desde la interfaz se perdería lo que tiene el archivo
+        raise ArchivoDañado(f"el archivo {CATALOGO} está dañado ({e}). Corrígelo o restáuralo") from e
 
 
 @app.get("/api/catalogo")
@@ -629,7 +641,7 @@ def get_catalogo():
 @app.put("/api/catalogo")
 def put_catalogo():
     datos = request.get_json()
-    CATALOGO.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+    etiquetas.guardar_json(CATALOGO, datos)
     return jsonify({"ok": True})
 
 

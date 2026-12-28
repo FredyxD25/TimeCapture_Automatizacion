@@ -242,6 +242,8 @@ button.primario.llamar { box-shadow: 0 0 0 3px rgba(31, 95, 191, .25); }
 .tabla-tc { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; overflow: hidden; }
 .tabla-tc tr.sel td { background: #f5f8fe; }
 .tabla-tc td { vertical-align: top; }
+.tabla-tc tr.separador-seleccion td { background: #fff8e6; border-top: 2px solid #e9b949; color: #6b4a00; font-size: 13px; }
+.tabla-tc tr.separador-seleccion button { margin-left: 10px; padding: 3px 10px; font-size: 12px; }
 .nowrap { white-space: nowrap; }
 .marcas { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px; }
 .marca { font-size: 10px; background: #eef0f3; color: var(--suave); border-radius: 4px; padding: 1px 6px; }
