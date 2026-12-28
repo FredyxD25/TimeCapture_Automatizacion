@@ -5,7 +5,7 @@ Creado por **[FredyxD25](https://github.com/FredyxD25)** · [Descargar la últim
 Aplicación de escritorio para Windows que:
 
 - **Planifica tu semana en Outlook** dentro del horario laboral (L–J 8:00–17:30, V 8:00–17:00, almuerzo de 1 h entre 12:00 y 14:00), respetando las reuniones aceptadas y repartiendo las tareas de tu catálogo (semanales, quincenales, mensuales y de cierre de mes).
-- **Sube tus actividades a Time Capture** con su clasificación y etiquetas, verificando el mínimo de 8 h por día, los cruces y los festivos de Colombia.
+- **Sube tus actividades a Time Capture** con su clasificación y etiquetas, verificando el mínimo de 8 h por día (suma todo, también lo "No productivo", menos el almuerzo, que no se sube), los cruces y los festivos de Colombia.
 - **Revisa lo cargado** en Time Capture y permite eliminar lo que se subió por error.
 - **Aprende tus etiquetas**: lo que eliges se sugiere la próxima vez para la misma actividad o para una parecida.
 

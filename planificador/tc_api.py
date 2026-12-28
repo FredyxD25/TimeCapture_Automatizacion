@@ -107,8 +107,6 @@ def init(app, outlook, bloqueo, item_por_id, poner_categoria, leer_catalogo):
             "etiquetas": [x["displayName"] for x in json.loads(d["categories"])],
             "serie": serie,
             "claves": afectadas,
-            # La etiqueta "No productivo" quita (o devuelve) horas al día
-            "suma_horas": {k: tc.suma_horas(actividades[k]) and not tc.sin_aceptar(actividades[k]) for k in afectadas},
         })
 
     @bp.get("/catalogos")

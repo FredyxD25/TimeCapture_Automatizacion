@@ -51,14 +51,8 @@ export function rangoPorDefecto(hoy = new Date()) {
 export const isoFecha = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-// Minutos productivos del día: unión de reuniones aceptadas, propias que se mantienen
-// y bloques (sin almuerzo). Cuenta también lo registrado antes o después de la jornada.
-export function minutosProductivos(dia) {
-  const tramos = [];
-  for (const c of dia.citas) {
-    if ((c.tipo === "reunion" || c.tipo === "propia") && c.accion !== "borrar") tramos.push([aMin(c.inicio), aMin(c.fin)]);
-  }
-  for (const b of dia.bloques) if (!b.almuerzo) tramos.push([aMin(b.inicio), aMin(b.fin)]);
+// Minutos que cubren varios tramos [inicio, fin]; lo que se cruza cuenta una sola vez
+export function minutosUnion(tramos) {
   let total = 0, hasta = null;
   // (una hora a medio escribir en el editor da NaN: ese bloque no cuenta hasta que esté completa)
   for (const [a, b] of tramos.filter((t) => t.every(Number.isFinite)).sort((x, y) => x[0] - y[0])) {
@@ -67,6 +61,17 @@ export function minutosProductivos(dia) {
     else if (b > hasta) { total += b - hasta; hasta = b; }
   }
   return total;
+}
+
+// Minutos productivos del día: unión de reuniones aceptadas, propias que se mantienen
+// y bloques (sin almuerzo). Cuenta también lo registrado antes o después de la jornada.
+export function minutosProductivos(dia) {
+  const tramos = [];
+  for (const c of dia.citas) {
+    if ((c.tipo === "reunion" || c.tipo === "propia") && c.accion !== "borrar") tramos.push([aMin(c.inicio), aMin(c.fin)]);
+  }
+  for (const b of dia.bloques) if (!b.almuerzo) tramos.push([aMin(b.inicio), aMin(b.fin)]);
+  return minutosUnion(tramos);
 }
 
 // Ocupa su espacio todo lo que se conserva en el calendario: reuniones aceptadas, citas propias y

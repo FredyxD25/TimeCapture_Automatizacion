@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { api } from "./api.js";
 import CampoFecha from "./CampoFecha.jsx";
-import { DIAS, diaSemana, horaAMin } from "./util.js";
+import { DIAS, diaSemana, horaAMin, minutosUnion } from "./util.js";
 
 const fechaCorta = (f) => f.slice(5).split("-").reverse().join("/");
 const horas = (min) => `${(min / 60).toFixed(1)} h`;
@@ -91,7 +91,7 @@ export default function Revision({ desde, setDesde, hasta, setHasta, restablecer
         {f.titulo}
         <div className="marcas">
           <span className="marca">{f.asistente ? "Reunión (asistente)" : "Propia"}</span>
-          {!f.suma_horas && <span className="marca">No productiva</span>}
+          {!f.suma_horas && <span className="marca">No suma horas</span>}
         </div>
       </td>
       {f.registrada ? (
@@ -138,7 +138,7 @@ export default function Revision({ desde, setDesde, hasta, setHasta, restablecer
         <>
           <div className="kpis">
             <Kpi titulo="Registradas" valor={`${r.registradas.length} de ${r.filas.length}`} detalle={`${r.cobertura}% de las actividades del rango`} />
-            <Kpi titulo="Horas registradas" valor={horas(r.minRegistrados)} detalle={`productivas · ${horas(r.minNoProductivos)} no productivas`} />
+            <Kpi titulo="Horas registradas" valor={horas(r.minRegistrados)} detalle={r.minNoSuman ? `sin contar ${horas(r.minNoSuman)} de reuniones sin aceptar` : "todo suma, menos el almuerzo"} />
             <Kpi titulo="Pendientes" valor={r.filas.length - r.registradas.length} detalle="en Outlook sin registro" alerta={r.filas.length > r.registradas.length} />
             <Kpi titulo="Con observaciones" valor={r.conObservaciones} detalle="etiqueta u horario distinto" alerta={r.conObservaciones > 0} />
           </div>
@@ -396,7 +396,7 @@ function anotar(lista) {
   return lista.map((f) => {
     const observaciones = [];
     if (f.registrada) {
-      // Cruce con otra actividad que también quedó registrada (las horas se cuentan dos veces)
+      // Cruce con otra actividad que también quedó registrada (en el total del día ese rato cuenta una sola vez)
       for (const x of f.cruces_detalle || []) {
         if (clavesRegistradas.has(x.clave)) observaciones.push(`Se cruza con “${x.titulo}” (${x.inicio}–${x.fin}, ${x.minutos} min), también registrada`);
       }
@@ -414,10 +414,10 @@ function anotar(lista) {
 
 function resumir({ filas, dias: diasRango }) {
   const registradas = filas.filter((f) => f.registrada);
-  const productivas = registradas.filter((f) => f.suma_horas);
+  const suman = registradas.filter((f) => f.suma_horas); // todo menos las reuniones sin aceptar (el almuerzo no se sube)
 
   const dias = diasRango.map((d) => {
-    const minRegistrado = productivas.filter((f) => f.fecha === d.fecha).reduce((s, f) => s + f.min, 0);
+    const minRegistrado = minutosUnion(suman.filter((f) => f.fecha === d.fecha).map((f) => f.tiempo_tc.map(horaAMin)));
     const minimo = 8 * 60;
     let estado;
     if (!d.laborable) estado = { texto: d.festivo ? "Festivo" : "No laborable", neutro: true };
@@ -432,11 +432,11 @@ function resumir({ filas, dias: diasRango }) {
     registradas,
     dias,
     cobertura: filas.length ? Math.round((registradas.length / filas.length) * 100) : 0,
-    minRegistrados: productivas.reduce((s, f) => s + f.min, 0),
-    minNoProductivos: registradas.filter((f) => !f.suma_horas).reduce((s, f) => s + f.min, 0),
+    minRegistrados: dias.reduce((s, d) => s + d.minRegistrado, 0),
+    minNoSuman: registradas.filter((f) => !f.suma_horas).reduce((s, f) => s + f.min, 0),
     conObservaciones: filas.filter((f) => f.observaciones.length).length,
-    porCliente: agrupar(productivas, (f) => f.registro.cliente.split("|").filter(Boolean)),
-    porProceso: agrupar(productivas, (f) => [f.registro.proceso || "(sin proceso)"]),
+    porCliente: agrupar(suman, (f) => f.registro.cliente.split("|").filter(Boolean)),
+    porProceso: agrupar(suman, (f) => [f.registro.proceso || "(sin proceso)"]),
     porEtiqueta: agrupar(registradas, (f) => [f.etiquetas_tc || "(sin etiqueta)"]),
   };
 }

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { DIAS, diaSemana, horaAMin } from "./util.js";
+import { DIAS, diaSemana, horaAMin, minutosUnion } from "./util.js";
 
 const fechaCorta = (f) => f.slice(5).split("-").reverse().join("/");
 
@@ -14,9 +14,9 @@ export default function VentanaSubida({ filas, diasMap, horasMinimas, subir, cer
   const quedan = new Set([...seSuben, ...registradas]);
   const porDia = {};
   for (const f of filas) {
-    const d = (porDia[f.fecha] ||= { fecha: f.fecha, nuevas: 0, actualizar: 0, min: 0, sugeridas: 0, avisos: new Set() });
+    const d = (porDia[f.fecha] ||= { fecha: f.fecha, nuevas: 0, actualizar: 0, tramos: [], sugeridas: 0, avisos: new Set() });
     f.registrada ? d.actualizar++ : d.nuevas++;
-    if (f.suma_horas) d.min += Math.max(0, horaAMin(f.fin) - horaAMin(f.inicio));
+    if (f.suma_horas) d.tramos.push([horaAMin(f.inicio), horaAMin(f.fin)]);
     if (!f.etiquetas.length && f.sugerida) d.sugeridas++;
     if (!f.etiquetas.length && !f.sugerida) d.avisos.add("sin etiqueta");
     if (f.generica) d.avisos.add("título genérico");
@@ -31,7 +31,7 @@ export default function VentanaSubida({ filas, diasMap, horasMinimas, subir, cer
     if (dia && dia.laborable && !dia.cumple) d.avisos.add(`día con menos de ${horasMinimas} h`);
     if (dia?.festivo) d.avisos.add("festivo");
   }
-  const dias = Object.values(porDia).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const dias = Object.values(porDia).map((d) => ({ ...d, min: minutosUnion(d.tramos) })).sort((a, b) => a.fecha.localeCompare(b.fecha));
   const total = dias.reduce((t, d) => ({
     nuevas: t.nuevas + d.nuevas, actualizar: t.actualizar + d.actualizar, min: t.min + d.min, sugeridas: t.sugeridas + d.sugeridas,
   }), { nuevas: 0, actualizar: 0, min: 0, sugeridas: 0 });
@@ -80,7 +80,7 @@ export default function VentanaSubida({ filas, diasMap, horasMinimas, subir, cer
             </div>
             <p className="detalle">
               Total: se subirán <b>{total.nuevas}</b> actividades nuevas y se actualizarán <b>{total.actualizar}</b> ya registradas
-              ({(total.min / 60).toFixed(1)} h productivas).
+              ({(total.min / 60).toFixed(1)} h).
               {total.sugeridas > 0 && <> Antes se guardarán en Outlook <b>{total.sugeridas}</b> etiquetas sugeridas.</>}
               {" "}Cada actividad se vuelve a consultar en Time Capture para confirmar que quedó guardada.
             </p>

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api.js";
 import CampoFecha from "./CampoFecha.jsx";
-import { DIAS, diaSemana, horaAMin } from "./util.js";
+import { DIAS, diaSemana } from "./util.js";
 import Clasificacion, { errorClasificacion } from "./Clasificacion.jsx";
 import VentanaSubida from "./VentanaSubida.jsx";
 import OpcionesCategoria from "./OpcionesCategoria.jsx";
@@ -111,20 +111,6 @@ export default function TimeCapture({ desde, setDesde, hasta, setHasta, restable
     setClasif((c) => ({ ...c, ...cambios }));
   };
 
-  // Horas del día otra vez, con las filas ya cambiadas (una etiqueta "No productivo" quita o devuelve horas)
-  function recalcularDias(dias, filas, fechas) {
-    return dias.map((d) => {
-      if (!fechas.has(d.fecha)) return d;
-      let min = 0, hastaAqui = 0;
-      const tramos = filas.filter((f) => f.fecha === d.fecha && f.suma_horas).map((f) => [horaAMin(f.inicio), horaAMin(f.fin)]);
-      for (const [a, b] of tramos.sort((x, y) => x[0] - y[0])) {
-        min += Math.max(0, b - Math.max(a, hastaAqui));
-        hastaAqui = Math.max(hastaAqui, b);
-      }
-      return { ...d, horas: min / 60, cumple: !d.laborable || min / 60 >= catalogos.horas_minimas };
-    });
-  }
-
   // Cambia la categoría de la cita en Outlook y actualiza la fila.
   // Devuelve las claves que quedaron con la etiqueta, o null si Outlook no permitió el cambio.
   async function ponerEtiqueta(fila, categoria) {
@@ -135,19 +121,17 @@ export default function TimeCapture({ desde, setDesde, hasta, setHasta, restable
       // En una cita recurrente la etiqueta es de toda la serie: se actualizan todas sus repeticiones
       const afectadas = new Set(r.claves || [fila.clave]);
       const enTabla = filas.filter((f) => afectadas.has(f.clave));
-      setDatos((v) => {
-        const nuevas = v.filas.map((f) =>
+      setDatos((v) => ({
+        ...v,
+        filas: v.filas.map((f) =>
           !afectadas.has(f.clave) ? f : {
             ...f,
             etiquetas: r.etiquetas,
-            suma_horas: r.suma_horas?.[f.clave] ?? f.suma_horas,
             // Elegir "Sin etiqueta" descarta la sugerida: si no, se volvería a mostrar y se aplicaría al subir
             sugerida: categoria ? f.sugerida : null,
             etiqueta_vacia: f.registrada && r.etiquetas.length > 0 && !r.etiquetas.every((n) => (f.etiquetas_tc || "").includes(n)),
-          });
-        const fechas = new Set(nuevas.filter((f, i) => f.suma_horas !== v.filas[i].suma_horas).map((f) => f.fecha));
-        return { ...v, filas: nuevas, dias: fechas.size ? recalcularDias(v.dias, nuevas, fechas) : v.dias };
-      });
+          }),
+      }));
       if (r.serie) {
         setNotaEtiqueta((n) => ({
           ...n,

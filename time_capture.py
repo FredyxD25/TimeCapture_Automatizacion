@@ -22,7 +22,7 @@ Uso:
 
 Flujo:
   1. Verifica el rango: qué ya está registrado, cruces de horario y que cada día laborable
-     tenga al menos 8 h (el almuerzo y lo "No productivo" se suben, pero no suman).
+     tenga al menos 8 h (suma todo, también lo "No productivo"; el almuerzo ni suma ni se sube).
   2. Sube (actividad por actividad o todo de una) y vuelve a consultar cada una para confirmarla.
   3. Reporta cuáles se subieron, cuáles no (y por qué) y cuáles se omitieron.
 """
@@ -62,10 +62,9 @@ EXCLUIR_ASUNTOS = ["cancelado:", "canceled:"]
 # Categorías de Outlook que no se proponen
 EXCLUIR_CATEGORIAS = []
 
-# Horas mínimas por día laborable. El almuerzo y lo "No productivo" se suben, pero no suman.
+# Horas mínimas por día laborable. Suma todo, también lo "No productivo"; solo el almuerzo no.
 HORAS_MINIMAS_DIA = 8
 NO_SUMAN_ASUNTOS = ["almuerzo"]
-NO_SUMAN_CATEGORIAS = ["no productivo"]
 # El almuerzo se deja en el calendario, pero NO se sube a Time Capture.
 NO_SUBIR_ASUNTOS = ["almuerzo"]
 
@@ -656,11 +655,8 @@ def reparar_etiquetas(citas, mi_correo, cat, simular=False):
 # ---------------------------------------------------------------- Verificación
 
 def suma_horas(cita):
-    """¿Cuenta para las horas mínimas del día? (el almuerzo y lo No productivo no)."""
-    if (cita.Subject or "").strip().lower().startswith(tuple(NO_SUMAN_ASUNTOS)):
-        return False
-    cats = [c.strip().lower() for c in (cita.Categories or "").replace(";", ",").split(",")]
-    return not any(c in NO_SUMAN_CATEGORIAS for c in cats)
+    """¿Cuenta para las horas mínimas del día? (todo menos el almuerzo, sin importar la etiqueta)."""
+    return not (cita.Subject or "").strip().lower().startswith(tuple(NO_SUMAN_ASUNTOS))
 
 
 def no_subir(cita):
