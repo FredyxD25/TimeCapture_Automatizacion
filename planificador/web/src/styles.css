@@ -57,7 +57,9 @@ input, select { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px so
 
 .semana { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; }
 .eje { position: relative; width: 44px; flex: none; }
-.cabecera-eje { height: 56px; }
+.cabecera-eje { height: 56px; display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-end; gap: 2px; padding: 0 6px 10px 0; }
+button.mas-horas { padding: 0 6px; font-size: 10px; line-height: 16px; color: var(--suave); }
+button.mas-horas.abajo { position: absolute; right: 6px; }
 .hora { position: absolute; right: 6px; font-size: 11px; color: var(--suave); }
 .dia { flex: 1 1 0; min-width: 150px; background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
 .cabecera-dia { height: 56px; padding: 8px 10px; border-bottom: 1px solid var(--borde); display: flex; flex-direction: column; justify-content: center; gap: 2px; }

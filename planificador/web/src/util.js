@@ -52,16 +52,15 @@ export const isoFecha = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 // Minutos productivos del día: unión de reuniones aceptadas, propias que se mantienen
-// y bloques (sin almuerzo), recortada a la jornada.
+// y bloques (sin almuerzo). Cuenta también lo registrado antes o después de la jornada.
 export function minutosProductivos(dia) {
-  const [ji, jf] = dia.jornada.map(horaAMin);
   const tramos = [];
   for (const c of dia.citas) {
     if ((c.tipo === "reunion" || c.tipo === "propia") && c.accion !== "borrar") tramos.push([aMin(c.inicio), aMin(c.fin)]);
   }
   for (const b of dia.bloques) if (!b.almuerzo) tramos.push([aMin(b.inicio), aMin(b.fin)]);
   let total = 0, hasta = null;
-  for (let [a, b] of tramos.map(([a, b]) => [Math.max(a, ji), Math.min(b, jf)]).sort((x, y) => x[0] - y[0])) {
+  for (let [a, b] of tramos.sort((x, y) => x[0] - y[0])) {
     if (b <= a) continue;
     if (hasta === null || a >= hasta) { total += b - a; hasta = b; }
     else if (b > hasta) { total += b - hasta; hasta = b; }

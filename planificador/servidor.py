@@ -579,10 +579,7 @@ def repartir(catalogo, desde, hasta, citas_por_dia, ya_programadas):
 
 
 def minutos_productivos(dia_info):
-    """Unión de reuniones aceptadas, propias y bloques (sin almuerzo) dentro del horario."""
-    dia = date.fromisoformat(dia_info["fecha"])
-    j_ini = datetime.combine(dia, HORARIO[dia.weekday()][0])
-    j_fin = datetime.combine(dia, HORARIO[dia.weekday()][1])
+    """Unión de reuniones aceptadas, propias y bloques (sin almuerzo), también fuera de la jornada."""
     tramos = []
     for c in dia_info["citas"]:
         if c["tipo"] in ("reunion", "propia") and c.get("accion") != "borrar":
@@ -591,8 +588,7 @@ def minutos_productivos(dia_info):
         if not b.get("almuerzo"):
             tramos.append((b["inicio"], b["fin"]))
     total, hasta = 0, None
-    for ini, fin in sorted((max(datetime.fromisoformat(a), j_ini), min(datetime.fromisoformat(b), j_fin))
-                           for a, b in tramos):
+    for ini, fin in sorted((datetime.fromisoformat(a), datetime.fromisoformat(b)) for a, b in tramos):
         if fin <= ini:
             continue
         if hasta is None or ini >= hasta:

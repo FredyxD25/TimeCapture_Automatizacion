@@ -5,17 +5,34 @@ import {
 } from "./util.js";
 import Editor from "./Editor.jsx";
 
-const INICIO = 8 * 60;      // eje de 08:00
-const FIN = 17 * 60 + 30;   // a 17:30
+const INICIO_NORMAL = 8 * 60;      // vista normal: de 08:00
+const FIN_NORMAL = 17 * 60 + 30;   // a 17:30
+const ULTIMA_HORA = 23 * 60 + 45;  // lo más tarde que puede terminar un bloque (sin pasar al día siguiente)
 const CABECERA_DIA = 56;    // nombre del día y horas
 const PIE_DIA = 38;         // pie de una línea (avisos y botones)
 const MARGEN_ABAJO = 28;    // relleno inferior de la página y de la semana, bordes y un pequeño respiro
 const EJE = 44;             // columna de horas
 const SEPARACION = 8;       // espacio entre días
 
-// Mide el espacio real que queda en la ventana para que el calendario completo (08:00–17:30)
-// quepa a lo alto sin barra vertical. A lo ancho, si no caben los días, queda la barra horizontal.
-function usarMedidas(ref, nDias) {
+// Horas visibles: las normales más las que se pidieron con ▲ ▼. Si algo que ocupa espacio está fuera de ese
+// rango (una reunión temprano, un bloque puesto a las 06:00), la vista se amplía sola para mostrarlo.
+function rangoVisible(dias, extra) {
+  let inicio = INICIO_NORMAL - extra.antes * 60;
+  let fin = FIN_NORMAL + extra.despues * 60;
+  for (const dia of dias) {
+    for (const x of [...dia.citas.filter(ocupaEspacio), ...dia.bloques]) {
+      const [a, b] = [aMin(x.inicio), aMin(x.fin)];
+      if (!Number.isFinite(a) || !Number.isFinite(b)) continue; // hora a medio escribir en el editor
+      inicio = Math.min(inicio, Math.floor(a / 60) * 60);
+      fin = Math.max(fin, Math.ceil(b / 30) * 30);
+    }
+  }
+  return [Math.max(0, inicio), Math.min(24 * 60, fin)];
+}
+
+// Mide el espacio real que queda en la ventana para que las horas visibles quepan a lo alto
+// sin barra vertical. A lo ancho, si no caben los días, queda la barra horizontal.
+function usarMedidas(ref, nDias, duracionVisible) {
   const [m, setM] = useState({ px: 1, ancho: 999 });
   useLayoutEffect(() => {
     const medir = () => {
@@ -23,14 +40,14 @@ function usarMedidas(ref, nDias) {
       const arriba = el ? el.getBoundingClientRect().top + window.scrollY : 260;
       const barraHorizontal = el ? el.offsetHeight - el.clientHeight : 0;
       const alto = window.innerHeight - arriba - CABECERA_DIA - PIE_DIA - MARGEN_ABAJO - barraHorizontal;
-      const px = Math.min(1.6, Math.max(0.45, alto / (FIN - INICIO)));
+      const px = Math.min(1.6, Math.max(0.45, alto / duracionVisible));
       const ancho = el ? Math.max(150, (el.clientWidth - EJE - SEPARACION * nDias) / Math.max(1, nDias)) : 999;
       setM((p) => (Math.abs(p.px - px) < 0.005 && Math.abs(p.ancho - ancho) < 1 ? p : { px, ancho }));
     };
     medir();
     window.addEventListener("resize", medir);
     return () => window.removeEventListener("resize", medir);
-  }, [nDias, ref.current]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [nDias, duracionVisible, ref.current]); // eslint-disable-line react-hooks/exhaustive-deps
   return m;
 }
 
@@ -70,17 +87,20 @@ function primerHueco(dia, duracion = 60) {
 export default function Semana({ dias, categorias, catalogo, cambiarDia, replanificar }) {
   const [editando, setEditando] = useState(null); // {fecha, tipo: "bloque"|"cita", id}
   const semanaRef = useRef(null);
-  const { px: PX, ancho } = usarMedidas(semanaRef, dias.length);
+  const [extra, setExtra] = useState({ antes: 0, despues: 0 }); // horas añadidas a la vista con ▲ ▼
+  const [INICIO, FIN] = rangoVisible(dias, extra);
+  const { px: PX, ancho } = usarMedidas(semanaRef, dias.length, FIN - INICIO);
   const conTexto = ancho >= 240; // los botones del pie llevan texto solo si caben en una línea
   // Arrastre de un bloque: {id, origen, dur, offset, x0, y0, movio, destino: {fecha, inicio} | null}
   const [arrastre, setArrastre] = useState(null);
   const ultimo = useRef({});
-  ultimo.current = { arrastre, dias, PX, cambiarDia };
+  ultimo.current = { arrastre, dias, PX, INICIO, FIN, cambiarDia };
 
   useEffect(() => {
     if (!arrastre) return undefined;
     const alMover = (e) => {
-      const { arrastre: a, dias: ds, PX: px } = ultimo.current;
+      const { arrastre: a, dias: ds, PX: px, INICIO: desde, FIN: fin } = ultimo.current;
+      const hasta = Math.min(fin, ULTIMA_HORA); // se puede soltar en cualquier hora visible
       if (!a) return;
       const movio = a.movio || Math.hypot(e.clientX - a.x0, e.clientY - a.y0) > 4;
       let destino = a.destino;
@@ -89,9 +109,8 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
         const col = document.elementFromPoint(e.clientX, e.clientY)?.closest(".columna");
         const dia = col && ds.find((d) => d.fecha === col.dataset.fecha);
         if (dia && !dia.festivo) {
-          const [ji, jf] = dia.jornada.map(horaAMin);
-          const bruto = INICIO + (e.clientY - col.getBoundingClientRect().top) / px - a.offset;
-          const inicio = Math.max(ji, Math.min(jf - a.dur, Math.round(bruto / 15) * 15));
+          const bruto = desde + (e.clientY - col.getBoundingClientRect().top) / px - a.offset;
+          const inicio = Math.max(desde, Math.min(hasta - a.dur, Math.round(bruto / 15) * 15));
           destino = { fecha: dia.fecha, inicio, fin: inicio + a.dur };
         }
       } else if (movio) {
@@ -99,11 +118,10 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
         const col = document.querySelector(`.columna[data-fecha="${a.origen}"]`);
         const dia = ds.find((d) => d.fecha === a.origen);
         if (col && dia) {
-          const [ji, jf] = dia.jornada.map(horaAMin);
-          const m = Math.round((INICIO + (e.clientY - col.getBoundingClientRect().top) / px) / 15) * 15;
+          const m = Math.round((desde + (e.clientY - col.getBoundingClientRect().top) / px) / 15) * 15;
           destino = a.modo === "fin"
-            ? { fecha: a.origen, inicio: a.ini, fin: Math.max(a.ini + 15, Math.min(jf, m)) }
-            : { fecha: a.origen, inicio: Math.min(a.fin - 15, Math.max(ji, m)), fin: a.fin };
+            ? { fecha: a.origen, inicio: a.ini, fin: Math.max(a.ini + 15, Math.min(hasta, m)) }
+            : { fecha: a.origen, inicio: Math.min(a.fin - 15, Math.max(desde, m)), fin: a.fin };
         }
       }
       setArrastre({ ...a, movio, destino });
@@ -171,6 +189,7 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
 
   const horas = [];
   for (let m = INICIO; m <= FIN; m += 60) horas.push(m);
+  const ampliada = extra.antes > 0 || extra.despues > 0;
 
   const diaEditado = editando && dias.find((d) => d.fecha === editando.fecha);
   const objeto = diaEditado &&
@@ -185,10 +204,23 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
       onContextMenu={sinMenu /* al soltar una copia el cursor puede quedar fuera de la tarea */}
     >
       <div className="eje" style={{ height: (FIN - INICIO) * PX + 56 }}>
-        <div className="cabecera-eje" />
+        <div className="cabecera-eje">
+          {ampliada && (
+            <button className="mas-horas" title="Volver a la vista normal (08:00–17:30)" onClick={() => setExtra({ antes: 0, despues: 0 })}>↺</button>
+          )}
+          <button
+            className="mas-horas" title="Ver una hora más temprano" aria-label="Ver una hora más temprano" disabled={INICIO <= 0}
+            onClick={() => setExtra((x) => ({ ...x, antes: (INICIO_NORMAL - INICIO) / 60 + 1 }))}
+          >▲</button>
+        </div>
         {horas.map((m) => (
           <div key={m} className="hora" style={{ top: 56 + y(m) - 7 }}>{hhmm(m)}</div>
         ))}
+        <button
+          className="mas-horas abajo" title="Ver una hora más tarde" aria-label="Ver una hora más tarde" disabled={FIN >= 24 * 60}
+          style={{ top: 56 + y(FIN) + 10 }}
+          onClick={() => setExtra((x) => ({ ...x, despues: Math.floor((FIN - FIN_NORMAL) / 60) + 1 }))}
+        >▼</button>
       </div>
 
       {dias.map((dia) => {
@@ -227,6 +259,7 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
 
             <div className="columna" data-fecha={dia.fecha} style={{ height: (FIN - INICIO) * PX }}>
               {horas.map((m) => <div key={m} className="linea" style={{ top: y(m) }} />)}
+              {ji > INICIO && <div className="fuera" style={{ top: 0, height: y(ji) }} />}
               {jf < FIN && <div className="fuera" style={{ top: y(jf), height: y(FIN) - y(jf) }} />}
 
               {dia.citas.map((c) => {
@@ -268,8 +301,8 @@ export default function Semana({ dias, categorias, catalogo, cambiarDia, replani
                 return (
                   <div
                     key={b.id}
-                    className={`bloque ${b.almuerzo ? "almuerzo" : ""} ${cruza || fuera || encima ? "alerta-bloque" : ""} ${arrastrado ? "arrastrado" : ""}`}
-                    title={`${b.titulo}\n${b.inicio.slice(11)}–${b.fin.slice(11)}\n${b.categoria || "Sin categoría"}${cruza ? "\n⚠ Se cruza con una reunión" : ""}${encima ? "\n⚠ Se cruza con otro bloque" : ""}${fuera ? "\n⚠ Fuera del horario" : ""}\nClic para editar · arrastra para moverlo\nClic derecho sostenido y arrastrar: crea una copia`}
+                    className={`bloque ${b.almuerzo ? "almuerzo" : ""} ${cruza || encima ? "alerta-bloque" : ""} ${arrastrado ? "arrastrado" : ""}`}
+                    title={`${b.titulo}\n${b.inicio.slice(11)}–${b.fin.slice(11)}\n${b.categoria || "Sin categoría"}${cruza ? "\n⚠ Se cruza con una reunión" : ""}${encima ? "\n⚠ Se cruza con otro bloque" : ""}${fuera ? "\nFuera del horario habitual" : ""}\nClic para editar · arrastra para moverlo\nClic derecho sostenido y arrastrar: crea una copia`}
                     style={{
                       top: y(bi),
                       height: Math.max(14, y(bf) - y(bi) - 2),
